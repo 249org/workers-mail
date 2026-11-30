@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import {
+  EditorContent,
+  Node,
+  mergeAttributes,
+  useEditor,
+  useEditorState,
+  type Editor,
+} from "@tiptap/react";
 import type { EditorView } from "@tiptap/pm/view";
 import { StarterKit } from "@tiptap/starter-kit";
 import { TableKit } from "@tiptap/extension-table";
@@ -50,9 +57,29 @@ type Props = {
   html: string;
   onChange: (html: string) => void;
   /** Whether the composer is full page, so the writing area grows to fill it. */
-  expanded: boolean;
+  expanded?: boolean;
   onError: (message: string) => void;
+  placeholder?: string;
+  label?: string;
 };
+
+/*
+ * The sign-off is a block of its own, so the composer can find it again: switching the
+ * From address or picking another signature replaces this block and nothing else. It
+ * holds ordinary paragraphs, so it is edited like the rest of the message.
+ */
+const SignatureBlock = Node.create({
+  name: "signature",
+  group: "block",
+  content: "block+",
+  defining: true,
+  parseHTML() {
+    return [{ tag: "div[data-signature]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["div", mergeAttributes(HTMLAttributes, { "data-signature": "" }), 0];
+  },
+});
 
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -67,7 +94,14 @@ function imageFiles(list: FileList | null | undefined): File[] {
   return Array.from(list ?? []).filter((file) => file.type.startsWith("image/"));
 }
 
-export function RichEditor({ html, onChange, expanded, onError }: Props) {
+export function RichEditor({
+  html,
+  onChange,
+  expanded = false,
+  onError,
+  placeholder = "Write your message…",
+  label = "Message",
+}: Props) {
   const emitted = useRef(html);
   const reportError = useRef(onError);
   reportError.current = onError;
@@ -103,13 +137,14 @@ export function RichEditor({ html, onChange, expanded, onError }: Props) {
       TextStyleKit.configure({ lineHeight: false }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       ImageNode.configure({ allowBase64: true }),
-      Placeholder.configure({ placeholder: "Write your message…" }),
+      SignatureBlock,
+      Placeholder.configure({ placeholder }),
     ],
     content: html,
     editorProps: {
       attributes: {
         class: "rich-content",
-        "aria-label": "Message",
+        "aria-label": label,
         "aria-multiline": "true",
         role: "textbox",
       },

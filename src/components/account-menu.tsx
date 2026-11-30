@@ -13,11 +13,23 @@ type Props = {
   name: string | null;
   mailboxes: PublicMailbox[];
   avatarUpdatedAt?: number | null;
-  /** On the rail the menu opens beside the button and upwards, away from the screen edge. */
-  placement?: "header" | "rail";
+  /*
+   * Where the menu opens: below the button, above it from the foot of the sidebar, or
+   * beside it from the folded sidebar, away from the screen edge.
+   */
+  placement?: "header" | "up" | "rail";
+  /** Shows the name beside the photo, for an open sidebar with room for it. */
+  showName?: boolean;
 };
 
-export function AccountMenu({ email, name, mailboxes, avatarUpdatedAt, placement = "header" }: Props) {
+export function AccountMenu({
+  email,
+  name,
+  mailboxes,
+  avatarUpdatedAt,
+  placement = "header",
+  showName = false,
+}: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -34,20 +46,28 @@ export function AccountMenu({ email, name, mailboxes, avatarUpdatedAt, placement
   }
 
   return (
-    <div ref={root} className="relative">
+    <div ref={root} className={showName ? "relative min-w-0 flex-1" : "relative"}>
       <button
         type="button"
-        className="avatar-btn"
+        className={showName ? "account-trigger" : "avatar-btn"}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
         onClick={() => setOpen((value) => !value)}
       >
-        <PersonAvatar
-          name={name?.trim() || email}
-          src={avatarSrc(avatarUpdatedAt)}
-          className="contents"
-        />
+        {showName ? (
+          <>
+            <span className="avatar-btn" aria-hidden>
+              <PersonAvatar name={name?.trim() || email} src={avatarSrc(avatarUpdatedAt)} className="contents" />
+            </span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block truncate text-[13px] font-medium">{name?.trim() || email}</span>
+              {name?.trim() ? <span className="block truncate text-[11.5px] opacity-70">{email}</span> : null}
+            </span>
+          </>
+        ) : (
+          <PersonAvatar name={name?.trim() || email} src={avatarSrc(avatarUpdatedAt)} className="contents" />
+        )}
         <span className="sr-only">Account menu for {email}</span>
       </button>
 

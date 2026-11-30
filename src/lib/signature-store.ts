@@ -31,7 +31,13 @@ export const useSignatureStore = create<State>((set, get) => ({
   hydrate: async () => {
     if (inflight) return inflight;
     inflight = (async () => {
-      if (typeof window !== "undefined") set({ prefs: readLocal() });
+      if (typeof window !== "undefined") {
+        set({ prefs: readLocal() });
+        // Signatures edited in another tab reach a message already open here.
+        window.addEventListener("storage", (event) => {
+          if (event.key === STORAGE_KEY) set({ prefs: readLocal() });
+        });
+      }
       try {
         const response = await fetch("/api/signature");
         if (!response.ok) {

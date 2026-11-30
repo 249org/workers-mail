@@ -5,8 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import type { PublicMailbox } from "@/lib/mail/mailboxes";
 import { usePaletteStore } from "@/lib/palette/store";
-import { Frame, FrameSidebar } from "@/components/shell/frame";
-import { Rail, type RailUser } from "@/components/shell/rail";
+import { Frame } from "@/components/shell/frame";
+import { Sidebar, type SidebarUser } from "@/components/shell/sidebar";
 import { CommandCenter } from "@/components/palette/command-center";
 import { MailIcon } from "@/components/mail/icons";
 import { SETTINGS_PAGES, SettingsNav, type SettingsIndex } from "./settings-nav";
@@ -40,7 +40,7 @@ const SETTINGS_COPY: Record<string, { title: string; lede: string }> = {
   },
   "/settings/signature": {
     title: "Signature",
-    lede: "The sign-off appended to mail you send. Plain text. Optional wording per mailbox.",
+    lede: "The sign-off added to mail you send, with its own formatting, links and logo. Each address can have its own.",
   },
   "/settings/contacts": {
     title: "Contacts",
@@ -77,7 +77,7 @@ export function SettingsRuntime({
 }: {
   index: SettingsIndex;
   mailboxes: PublicMailbox[];
-  user: RailUser;
+  user: SidebarUser;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -119,25 +119,25 @@ export function SettingsRuntime({
         navOpen={navOpen}
         onCloseNav={closeNav}
         nav={
-          <>
-            <Rail
-              mailboxes={mailboxes}
-              activeMailboxId={null}
-              settingsActive
-              user={user}
-              onSearch={() => {
-                closeNav();
-                usePaletteStore.getState().openPalette();
-              }}
-              onNavigate={closeNav}
-            />
-            <FrameSidebar label="Settings">
-              <div className="sidebar-head">
-                <p className="sidebar-title">Settings</p>
-              </div>
-              <SettingsNav index={index} view={view} />
-            </FrameSidebar>
-          </>
+          <Sidebar label="Settings" user={user} mailboxes={mailboxes} settingsActive onNavigate={closeNav}>
+            <div className="sidebar-actions">
+              <button
+                type="button"
+                className="sidebar-search"
+                aria-label="Search"
+                onClick={() => {
+                  closeNav();
+                  usePaletteStore.getState().openPalette();
+                }}
+              >
+                <MailIcon name="search" />
+                <span className="sidebar-label flex-1 text-left">Search</span>
+                <span className="sidebar-label kbd">⌘K</span>
+              </button>
+            </div>
+            <p className="sidebar-title">Settings</p>
+            <SettingsNav index={index} view={view} />
+          </Sidebar>
         }
       >
         <header className="frame-header">

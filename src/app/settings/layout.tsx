@@ -7,7 +7,7 @@ import { type SettingsIndex } from "@/components/settings/settings-nav";
 import { SettingsRuntime } from "@/components/settings/settings-runtime";
 import { APPEARANCE_COOKIE, describeAppearance, parseAppearance } from "@/lib/appearance";
 import { parsePrivacy } from "@/lib/privacy";
-import { parseSignature } from "@/lib/signature";
+import { isBlank, parseSignature } from "@/lib/signature";
 import { AppToaster } from "@/components/ui/app-toaster";
 import { privateMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
@@ -41,7 +41,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
     try {
       const signature = parseSignature(JSON.parse(signatureStored));
       const perMailbox = Object.keys(signature.byMailbox);
-      signatureOn = signature.enabled && Boolean(signature.text.trim() || perMailbox.length);
+      signatureOn = signature.enabled && (!isBlank(signature.html) || perMailbox.length > 0);
       signatureCustom = signature.enabled ? perMailbox.length : 0;
     } catch {
       signatureOn = false;

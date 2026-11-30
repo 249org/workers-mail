@@ -1,41 +1,75 @@
-export const MAX_SIGNATURE_CHARS = 4_000;
+import { htmlToText, textToHtml } from "./mail/compose-html";
+
+/*
+ * Signatures are written in the rich editor, so they are HTML: formatting, links, a
+ * logo. The limit is in characters of that HTML, generous enough for a small picture.
+ */
+export const MAX_SIGNATURE_CHARS = 300_000;
 
 export type SignaturePrefs = {
+  readonly version: 2;
   enabled: boolean;
   includeOnNew: boolean;
   includeOnReplies: boolean;
   includeOnForwards: boolean;
-  text: string;
+  /** The default signature. */
+  html: string;
+  /** A mailbox's own signature. An empty string means that mailbox sends none. */
   byMailbox: Record<string, string>;
 };
 
 export const DEFAULT_SIGNATURE: SignaturePrefs = {
+  version: 2,
   enabled: true,
   includeOnNew: true,
   includeOnReplies: false,
   includeOnForwards: false,
-  text: "",
+  html: "",
   byMailbox: {},
 };
 
-const DELIM = "-- ";
+export class SignatureTooLargeError extends Error {
+  constructor() {
+    super("That signature is too large. Use a smaller picture.");
+    this.name = "SignatureTooLargeError";
+  }
+}
 
+/*
+ * Signatures saved before this build were plain text. They are read as the HTML they
+ * would have become, so nobody loses theirs to the change.
+ */
 export function parseSignature(value: unknown): SignaturePrefs {
   if (!value || typeof value !== "object") return { ...DEFAULT_SIGNATURE, byMailbox: {} };
   const record = value as Record<string, unknown>;
+  const rich = record.version === 2;
+  const read = (entry: unknown) => (rich ? cleanSignatureHtml(entry) : fromText(entry));
   return {
+    version: 2,
     enabled: record.enabled !== false,
     includeOnNew: record.includeOnNew !== false,
     includeOnReplies: record.includeOnReplies === true,
     includeOnForwards: record.includeOnForwards === true,
-    text: cleanSignatureText(record.text),
-    byMailbox: parseByMailbox(record.byMailbox),
+    html: read(rich ? record.html : record.text),
+    byMailbox: parseByMailbox(record.byMailbox, read),
   };
 }
 
-export function cleanSignatureText(value: unknown): string {
+function fromText(value: unknown): string {
   if (typeof value !== "string") return "";
-  return value.replace(/\r\n/g, "\n").replace(/\0/g, "").slice(0, MAX_SIGNATURE_CHARS);
+  return textToHtml(value.replace(/\r\n/g, "\n").replace(/\0/g, "").trim());
+}
+
+export function cleanSignatureHtml(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const cleaned = value.replace(/\0/g, "");
+  if (cleaned.length > MAX_SIGNATURE_CHARS) throw new SignatureTooLargeError();
+  return isBlank(cleaned) ? "" : cleaned;
+}
+
+/** True when a signature would add nothing: no words and no picture. */
+export function isBlank(html: string): boolean {
+  return !htmlToText(html).trim() && !/<img\b/i.test(html);
 }
 
 /**
@@ -43,12 +77,17 @@ export function cleanSignatureText(value: unknown): string {
  * explicit choice and keeps it even when blank, so a signature written for one
  * identity does not follow mail sent from an unrelated account.
  */
-export function signatureText(prefs: SignaturePrefs, mailboxId: string): string {
+export function signatureHtml(prefs: SignaturePrefs, mailboxId: string): string {
   if (!prefs.enabled) return "";
   if (Object.prototype.hasOwnProperty.call(prefs.byMailbox, mailboxId)) {
-    return (prefs.byMailbox[mailboxId] ?? "").trim();
+    return prefs.byMailbox[mailboxId] ?? "";
   }
-  return prefs.text.trim();
+  return prefs.html;
+}
+
+/** The same sign-off as plain text, for a message written without formatting. */
+export function signatureText(prefs: SignaturePrefs, mailboxId: string): string {
+  return htmlToText(signatureHtml(prefs, mailboxId));
 }
 
 /** How a mailbox resolves its signature, for the settings control. */
@@ -59,7 +98,7 @@ export function mailboxSignatureMode(
   mailboxId: string,
 ): MailboxSignatureMode {
   if (!Object.prototype.hasOwnProperty.call(prefs.byMailbox, mailboxId)) return "default";
-  return (prefs.byMailbox[mailboxId] ?? "").trim() ? "custom" : "none";
+  return isBlank(prefs.byMailbox[mailboxId] ?? "") ? "none" : "custom";
 }
 
 export function shouldIncludeSignature(
@@ -72,63 +111,43 @@ export function shouldIncludeSignature(
   return prefs.includeOnNew;
 }
 
-/** RFC 3676 sign-off: a line that is exactly `-- `. */
-export function applySignature(body: string, signature: string): string {
-  const { before, after } = splitAroundSignature(body);
-  const trimmed = signature.trim();
-  if (!trimmed) return joinParts(before, after);
-  const block = `${before.replace(/\s+$/, "")}${before.trim() ? "\n\n" : ""}${DELIM}\n${trimmed}`;
-  return joinParts(block, after);
+/**
+ * Puts a plain-text sign-off below what has been written and above any quoted reply,
+ * with a blank line before it and no `-- ` line. `previous` is whatever signature was
+ * put in before, so changing mailbox swaps one sign-off for the other instead of
+ * stacking them; an empty `signature` takes it out.
+ */
+export function applySignature(body: string, signature: string, previous = ""): string {
+  let rest = body;
+  const old = previous.trim();
+  if (old) {
+    const at = rest.lastIndexOf(old);
+    if (at !== -1) rest = `${rest.slice(0, at).replace(/\s+$/, "")}${rest.slice(at + old.length)}`;
+  }
+
+  const quoteAt = findQuoteIndex(rest);
+  const before = (quoteAt === -1 ? rest : rest.slice(0, quoteAt)).replace(/\s+$/, "");
+  const after = quoteAt === -1 ? "" : rest.slice(quoteAt);
+  const sign = signature.trim();
+  // A blank line above the sign-off is where the message is written.
+  const signed = sign ? `${before}\n\n${sign}` : before;
+  if (!after) return signed;
+  return `${signed}${after.startsWith("\n") ? after : `\n${after}`}`;
 }
 
-function parseByMailbox(value: unknown): Record<string, string> {
+function parseByMailbox(value: unknown, read: (entry: unknown) => string): Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const out: Record<string, string> = {};
-  for (const [id, text] of Object.entries(value as Record<string, unknown>)) {
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
     if (!id || id.length > 80) continue;
     // An empty entry is kept: it means "no signature for this mailbox", which is a
     // different answer from having no entry at all.
-    if (typeof text !== "string") continue;
-    const cleaned = cleanSignatureText(text);
-    out[id] = cleaned.trim() ? cleaned : "";
+    if (typeof entry !== "string") continue;
+    out[id] = read(entry);
   }
   return out;
 }
 
-function splitAroundSignature(body: string): { before: string; after: string } {
-  const lines = body.split("\n");
-  let delimAt = -1;
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    if (lines[i] === DELIM) {
-      delimAt = i;
-      break;
-    }
-  }
-
-  if (delimAt === -1) return splitBeforeQuote(body);
-
-  const before = lines.slice(0, delimAt).join("\n").replace(/\s+$/, "");
-  const rest = lines.slice(delimAt + 1).join("\n");
-  const quoteAt = findQuoteIndex(rest);
-  if (quoteAt === -1) return { before, after: "" };
-  return { before, after: rest.slice(quoteAt) };
-}
-
-function splitBeforeQuote(body: string): { before: string; after: string } {
-  const quoteAt = findQuoteIndex(body);
-  if (quoteAt === -1) return { before: body, after: "" };
-  return {
-    before: body.slice(0, quoteAt).replace(/\s+$/, ""),
-    after: body.slice(quoteAt),
-  };
-}
-
 function findQuoteIndex(text: string): number {
   return text.match(/\n\nOn .+ wrote:\n>/)?.index ?? -1;
-}
-
-function joinParts(before: string, after: string): string {
-  if (!after) return before;
-  if (!before) return after.replace(/^\n+/, "\n\n");
-  return `${before.replace(/\s+$/, "")}${after.startsWith("\n") ? after : `\n${after}`}`;
 }

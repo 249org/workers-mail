@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   applySignature,
   DEFAULT_SIGNATURE,
+  MAX_SIGNATURE_CHARS,
   parseSignature,
   shouldIncludeSignature,
+  signatureHtml,
   signatureText,
   mailboxSignatureMode,
+  SignatureTooLargeError,
 } from "@/lib/signature";
 
 describe("parseSignature", () => {
@@ -16,35 +19,40 @@ describe("parseSignature", () => {
     expect(parseSignature({ includeOnForwards: true }).includeOnForwards).toBe(true);
   });
 
-  it("caps and sanitises the text", () => {
-    expect(parseSignature({ text: "Best,\r\nAyman" }).text).toBe("Best,\nAyman");
-    expect(parseSignature({ text: "x".repeat(5000) }).text.length).toBe(4000);
-    // A blank entry is kept, normalised to "": the mailbox was given an explicit
-    // choice of no signature, which differs from having no entry at all.
-    expect(parseSignature({ byMailbox: { "mb-1": "  " } }).byMailbox).toEqual({ "mb-1": "" });
-    expect(parseSignature({ byMailbox: { "mb-1": "Ops" } }).byMailbox).toEqual({ "mb-1": "Ops" });
+  it("reads a plain-text signature saved by an earlier build as HTML", () => {
+    const prefs = parseSignature({ text: "Best,\r\nAyman", byMailbox: { work: "Ops" } });
+    expect(prefs.version).toBe(2);
+    expect(prefs.html).toContain("Best,");
+    expect(prefs.html).toContain("Ayman");
+    expect(signatureText(prefs, "home")).toBe("Best,\nAyman");
+    expect(signatureText(prefs, "work")).toBe("Ops");
   });
-});
 
-describe("signatureText", () => {
-  it("prefers a mailbox override and respects the master switch", () => {
-    const prefs = parseSignature({
-      text: "Default",
-      byMailbox: { work: "Work" },
-    });
-    expect(signatureText(prefs, "work")).toBe("Work");
-    expect(signatureText(prefs, "home")).toBe("Default");
-    expect(signatureText({ ...prefs, enabled: false }, "work")).toBe("");
+  it("keeps rich signatures as they are", () => {
+    const html = '<p><strong>Ayman</strong> · <a href="https://example.com">example.com</a></p>';
+    expect(parseSignature({ version: 2, html }).html).toBe(html);
+  });
+
+  it("keeps a blank mailbox entry as an explicit none", () => {
+    expect(parseSignature({ byMailbox: { "mb-1": "  " } }).byMailbox).toEqual({ "mb-1": "" });
+    expect(parseSignature({ version: 2, byMailbox: { "mb-1": "<p></p>" } }).byMailbox).toEqual({ "mb-1": "" });
+  });
+
+  it("refuses a signature too large to keep", () => {
+    expect(() => parseSignature({ version: 2, html: "x".repeat(MAX_SIGNATURE_CHARS + 1) })).toThrow(
+      SignatureTooLargeError,
+    );
+  });
+
+  it("counts a picture alone as a signature", () => {
+    const html = '<p><img src="https://example.com/logo.png"></p>';
+    expect(parseSignature({ version: 2, html }).html).toBe(html);
   });
 });
 
 describe("shouldIncludeSignature", () => {
   it("maps compose modes onto the include flags", () => {
-    const prefs = parseSignature({
-      includeOnNew: true,
-      includeOnReplies: false,
-      includeOnForwards: true,
-    });
+    const prefs = parseSignature({ includeOnNew: true, includeOnReplies: false, includeOnForwards: true });
     expect(shouldIncludeSignature(prefs, "compose")).toBe(true);
     expect(shouldIncludeSignature(prefs, undefined)).toBe(true);
     expect(shouldIncludeSignature(prefs, "reply")).toBe(false);
@@ -55,33 +63,36 @@ describe("shouldIncludeSignature", () => {
 });
 
 describe("applySignature", () => {
-  it("appends a RFC 3676 delimiter and replaces an existing sign-off", () => {
-    expect(applySignature("", "Best,\nAyman")).toBe("-- \nBest,\nAyman");
-    expect(applySignature("Hello", "Ayman")).toBe("Hello\n\n-- \nAyman");
-    expect(applySignature("Hello\n\n-- \nOld", "New")).toBe("Hello\n\n-- \nNew");
-    expect(applySignature("Hello\n\n-- \nOld", "")).toBe("Hello");
+  it("adds the sign-off below a blank line, with no dashes", () => {
+    expect(applySignature("", "Best,\nAyman")).toBe("\n\nBest,\nAyman");
+    expect(applySignature("Hello", "Ayman")).toBe("Hello\n\nAyman");
+    expect(applySignature("Hello", "Ayman")).not.toContain("--");
+  });
+
+  it("swaps the previous sign-off instead of stacking them", () => {
+    expect(applySignature("Hello\n\nOld", "New", "Old")).toBe("Hello\n\nNew");
+    expect(applySignature("Hello\n\nOld", "", "Old")).toBe("Hello");
   });
 
   it("sits above a quoted reply", () => {
     const quoted = "\n\nOn Tue, Jane wrote:\n> hi";
-    expect(applySignature(quoted, "Ayman")).toBe("-- \nAyman\n\nOn Tue, Jane wrote:\n> hi");
-    expect(applySignature(`Thanks${quoted}`, "Ayman")).toBe(
-      "Thanks\n\n-- \nAyman\n\nOn Tue, Jane wrote:\n> hi",
-    );
-    expect(applySignature(`Thanks\n\n-- \nOld${quoted}`, "New")).toBe(
-      "Thanks\n\n-- \nNew\n\nOn Tue, Jane wrote:\n> hi",
+    expect(applySignature(`Thanks${quoted}`, "Ayman")).toBe("Thanks\n\nAyman\n\nOn Tue, Jane wrote:\n> hi");
+    expect(applySignature(`Thanks\n\nOld${quoted}`, "New", "Old")).toBe(
+      "Thanks\n\nNew\n\nOn Tue, Jane wrote:\n> hi",
     );
   });
 });
 
 describe("per-mailbox signatures", () => {
   const prefs = parseSignature({
+    version: 2,
     enabled: true,
-    text: "Regards,\nAyman\nMENA Speakers",
-    byMailbox: { mbx_gmail: "Ayman", mbx_quiet: "" },
+    html: "<p>Regards,<br>Ayman<br>MENA Speakers</p>",
+    byMailbox: { mbx_gmail: "<p>Ayman</p>", mbx_quiet: "" },
   });
 
-  it("uses a mailbox's own wording", () => {
+  it("uses a mailbox's own signature", () => {
+    expect(signatureHtml(prefs, "mbx_gmail")).toBe("<p>Ayman</p>");
     expect(signatureText(prefs, "mbx_gmail")).toBe("Ayman");
   });
 
@@ -90,9 +101,11 @@ describe("per-mailbox signatures", () => {
   });
 
   it("sends nothing for a mailbox set to none", () => {
-    // The regression: an empty entry used to be dropped, so a signature written for
-    // one identity leaked onto mail sent from an unrelated account.
-    expect(signatureText(prefs, "mbx_quiet")).toBe("");
+    expect(signatureHtml(prefs, "mbx_quiet")).toBe("");
+  });
+
+  it("respects the master switch", () => {
+    expect(signatureHtml({ ...prefs, enabled: false }, "mbx_gmail")).toBe("");
   });
 
   it("reports the mode each mailbox is in", () => {
@@ -103,21 +116,13 @@ describe("per-mailbox signatures", () => {
 
   it("survives a round trip through storage", () => {
     const again = parseSignature(JSON.parse(JSON.stringify(prefs)));
-    expect(signatureText(again, "mbx_quiet")).toBe("");
-    expect(mailboxSignatureMode(again, "mbx_quiet")).toBe("none");
+    expect(again).toEqual(prefs);
   });
 
-  it("swaps the block when the From mailbox changes mid-compose", () => {
-    const body = applySignature("Hi there", signatureText(prefs, "mbx_other"));
-    const swapped = applySignature(body, signatureText(prefs, "mbx_gmail"));
-    expect(swapped).not.toContain("MENA Speakers");
-    expect(swapped).toContain("Ayman");
-  });
-
-  it("strips the block entirely when switching to a none mailbox", () => {
-    const body = applySignature("Hi there", signatureText(prefs, "mbx_other"));
-    const cleared = applySignature(body, signatureText(prefs, "mbx_quiet"));
-    expect(cleared).not.toContain("MENA Speakers");
-    expect(cleared.trim()).toBe("Hi there");
+  it("swaps the plain-text block when the From mailbox changes", () => {
+    const first = signatureText(prefs, "mbx_other");
+    const body = applySignature("Hi there", first);
+    const swapped = applySignature(body, signatureText(prefs, "mbx_gmail"), first);
+    expect(swapped).toBe("Hi there\n\nAyman");
   });
 });

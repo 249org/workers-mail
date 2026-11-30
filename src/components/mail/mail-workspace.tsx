@@ -27,7 +27,7 @@ import { ComposeDialog, type ComposeDraft } from "./compose-dialog";
 import { FaviconBadge } from "./favicon-badge";
 import { FolderSidebar } from "./folder-sidebar";
 import { Frame } from "@/components/shell/frame";
-import { Rail, type RailUser } from "@/components/shell/rail";
+import type { SidebarUser } from "@/components/shell/sidebar";
 import { CommandCenter } from "@/components/palette/command-center";
 import { MessageList } from "./message-list";
 import { MessageView } from "./message-view";
@@ -38,7 +38,7 @@ import { NARROW_MAIL, useMediaQuery } from "@/lib/use-media-query";
 type Props = {
   mailbox: PublicMailbox;
   mailboxes: PublicMailbox[];
-  user: RailUser;
+  user: SidebarUser;
   folders: FolderSummary[];
   initialLastSyncedAt: number | null;
   initialSyncError: string | null;
@@ -312,6 +312,42 @@ export function MailWorkspace({
     [mailbox.id, mailbox.address],
   );
 
+  const openDraft = useCallback(
+    async (id: string) => {
+      const response = await fetch(
+        `/api/drafts?id=${encodeURIComponent(id)}&mailbox=${encodeURIComponent(mailbox.id)}`,
+      ).catch(() => null);
+      if (!response?.ok) {
+        toast.error("That draft could not be opened.", { id: ACTION_TOAST });
+        return;
+      }
+      const { draft } = (await response.json()) as { draft: Omit<ComposeDraft, "draftId" | "mode"> };
+      setComposeMailboxId(mailbox.id);
+      setCompose({ ...draft, mode: "compose", draftId: id });
+    },
+    [mailbox.id],
+  );
+
+  // A draft is for carrying on with, so opening one opens it in compose.
+  useEffect(() => {
+    if (!selectedId) return;
+    const store = useMailStore.getState();
+    const inDrafts = store.folders.find((folder) => folder.id === store.folderId)?.role === "drafts";
+    const message = store.messages.find((entry) => entry.id === selectedId);
+    if (!inDrafts && !message?.draft) return;
+    store.select(null);
+    void openDraft(selectedId);
+  }, [selectedId, openDraft]);
+
+  const refreshDrafts = useCallback((change: "saved" | "discarded") => {
+    toast.success(change === "saved" ? "Saved to Drafts" : "Draft discarded", { id: ACTION_TOAST });
+    const store = useMailStore.getState();
+    void store.refreshFolders();
+    if (store.folders.find((folder) => folder.id === store.folderId)?.role === "drafts") {
+      void store.fetchPage();
+    }
+  }, []);
+
   const goToRole = useCallback(
     (role: string) => {
       const target = useMailStore.getState().folders.find((folder) => folder.role === role);
@@ -542,31 +578,24 @@ export function MailWorkspace({
       navOpen={foldersOpen}
       onCloseNav={closeFolders}
       nav={
-        <>
-          <Rail
-            mailboxes={mailboxes}
-            activeMailboxId={mailbox.id}
-            user={user}
-            onSearch={() => {
-              setFoldersOpen(false);
-              usePaletteStore.getState().openPalette();
-            }}
-            onCompose={startCompose}
-            onNavigate={closeFolders}
-          />
-          {narrow || !layout.sidebarCollapsed ? (
-            <FolderSidebar
-              mailbox={mailbox}
-              mailboxes={mailboxes}
-              streamState={streamState}
-              onSync={() => void syncNow()}
-              onNavigate={() => {
-                useMailStore.getState().select(null);
-                closeFolders();
-              }}
-            />
-          ) : null}
-        </>
+        <FolderSidebar
+          mailbox={mailbox}
+          mailboxes={mailboxes}
+          user={user}
+          streamState={streamState}
+          collapsed={!narrow && layout.sidebarCollapsed}
+          onToggleCollapsed={narrow ? undefined : toggleSidebar}
+          onCompose={startCompose}
+          onSearch={() => {
+            setFoldersOpen(false);
+            usePaletteStore.getState().openPalette();
+          }}
+          onSync={() => void syncNow()}
+          onNavigate={() => {
+            useMailStore.getState().select(null);
+            closeFolders();
+          }}
+        />
       }
     >
     <div
@@ -579,7 +608,6 @@ export function MailWorkspace({
       <MessageList
         hidden={layout.listHidden && Boolean(selectedId)}
         searchRef={searchRef}
-        sidebarCollapsed={layout.sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
         onCompose={startCompose}
         onOpenSearch={() => {
@@ -612,9 +640,11 @@ export function MailWorkspace({
           draft={compose}
           onMailboxChange={setComposeMailboxId}
           onClose={() => setCompose(null)}
+          onDraftChange={refreshDrafts}
           onSent={() => {
             setCompose(null);
             toast.success("Message sent");
+            void useMailStore.getState().refreshFolders();
             void useMailStore.getState().fetchPage();
           }}
         />

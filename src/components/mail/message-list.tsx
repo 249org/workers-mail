@@ -21,7 +21,6 @@ type Props = {
   onOpenSearch: () => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
   hidden?: boolean;
-  sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   onCompose?: () => void;
 };
@@ -30,7 +29,6 @@ export function MessageList({
   onOpenSearch,
   searchRef,
   hidden,
-  sidebarCollapsed,
   onToggleSidebar,
   onCompose,
 }: Props) {
@@ -90,14 +88,10 @@ export function MessageList({
       }`}
     >
       <div className="pane-toolbar border-b border-border">
-        <ChromeButton
-          icon="sidebar"
-          label={sidebarCollapsed ? "Expand folder sidebar" : "Collapse folder sidebar"}
-          hint="["
-          start
-          pressed={sidebarCollapsed}
-          onClick={onToggleSidebar}
-        />
+        {/* The sidebar has its own toggle; on a phone it is a drawer, opened from here. */}
+        <span className="contents md:hidden">
+          <ChromeButton icon="sidebar" label="Folders" start onClick={onToggleSidebar} />
+        </span>
         <div className="relative min-w-0 flex-1">
           <input
             ref={searchRef}

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { BODY_STYLE, toEmailHtml } from "@/lib/mail/email-html";
+import { BODY_STYLE, placeSignature, toEmailHtml } from "@/lib/mail/email-html";
 import { formatHtml, htmlToText, previewDocument, readPreviewDocument } from "@/lib/mail/compose-html";
 
 function parse(html: string): Document {
@@ -157,5 +157,36 @@ describe("laying the HTML out to be read", () => {
 
   it("leaves a code block's lines exactly as written", () => {
     expect(formatHtml(editorOutput)).toContain("a\n  b</code></pre>");
+  });
+});
+
+describe("placeSignature", () => {
+  it("adds the block below the message with a line to write on", () => {
+    expect(placeSignature("", "<p>Ayman</p>")).toBe('<p></p><div data-signature=""><p>Ayman</p></div>');
+    expect(placeSignature("<p>Hi</p>", "<p>Ayman</p>")).toBe('<p>Hi</p><div data-signature=""><p>Ayman</p></div>');
+  });
+
+  it("goes above a quoted reply", () => {
+    const reply = "<p></p><p>On Tue, Jane wrote:</p><blockquote><p>hi</p></blockquote>";
+    expect(placeSignature(reply, "<p>Ayman</p>")).toBe(
+      '<p></p><div data-signature=""><p>Ayman</p></div><p>On Tue, Jane wrote:</p><blockquote><p>hi</p></blockquote>',
+    );
+  });
+
+  it("replaces or removes an existing block", () => {
+    const signed = placeSignature("<p>Hi</p>", "<p>Old</p>");
+    expect(placeSignature(signed, "<p>New</p>")).toBe('<p>Hi</p><div data-signature=""><p>New</p></div>');
+    expect(placeSignature(signed, "")).toBe("<p>Hi</p>");
+  });
+
+  it("gives the block a little room in the sent mail", () => {
+    expect(toEmailHtml(placeSignature("<p>Hi</p>", "<p>A</p>"))).toContain('data-signature="" style="margin-top:16px"');
+  });
+});
+
+describe("toEmailHtml and the sign-off", () => {
+  it("drops the empty line the editor keeps below the signature", () => {
+    const html = toEmailHtml('<p>Hi</p><div data-signature=""><p>A</p></div><p></p>');
+    expect(html).not.toMatch(/<\/div><p/);
   });
 });

@@ -31,12 +31,3 @@ export function Frame({
     </div>
   );
 }
-
-/** The app's own sidebar, beside the rail: its title, its pages, its footer. */
-export function FrameSidebar({ children, label }: { children: ReactNode; label: string }) {
-  return (
-    <aside className="frame-sidebar" aria-label={label}>
-      {children}
-    </aside>
-  );
-}

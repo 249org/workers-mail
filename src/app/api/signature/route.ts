@@ -1,6 +1,6 @@
 import { ApiError, authenticate, errorResponse, readJson } from "@/lib/auth/api";
 import { env as cloudflareEnv } from "@/lib/env";
-import { parseSignature, type SignaturePrefs } from "@/lib/signature";
+import { parseSignature, SignatureTooLargeError, type SignaturePrefs } from "@/lib/signature";
 
 function signatureKey(userId: string): string {
   return `signature:${userId}`;
@@ -15,6 +15,7 @@ export async function GET(request: Request): Promise<Response> {
       try {
         prefs = parseSignature(JSON.parse(stored));
       } catch {
+        // Unreadable or over the limit: start clean rather than fail every page.
         prefs = parseSignature(null);
       }
     }
@@ -36,6 +37,9 @@ export async function PUT(request: Request): Promise<Response> {
     await env.SESSION_STORE.put(signatureKey(user.id), JSON.stringify(prefs));
     return Response.json({ prefs });
   } catch (error) {
+    if (error instanceof SignatureTooLargeError) {
+      return Response.json({ error: error.message }, { status: 413 });
+    }
     return errorResponse(error);
   }
 }

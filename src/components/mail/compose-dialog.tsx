@@ -12,20 +12,21 @@ import { parseAddressList } from "@/lib/mail/address";
 import { type SuggestContact } from "@/lib/mail/contact-match";
 import {
   applySignature,
+  mailboxSignatureMode,
   shouldIncludeSignature,
-  signatureText,
+  signatureHtml,
 } from "@/lib/signature";
 import { useSignatureStore } from "@/lib/signature-store";
 import {
   asHtmlDocument,
   formatHtml,
   htmlToText,
-  switchFormat,
+  isFullDocument,
   textToHtml,
   type BodyFormat,
   type FormatMemo,
 } from "@/lib/mail/compose-html";
-import { toEmailHtml } from "@/lib/mail/email-html";
+import { placeSignature, toEmailHtml } from "@/lib/mail/email-html";
 import { base64Bytes, extractInlineImages, type InlineImage } from "@/lib/mail/inline-images";
 import { EditorIcon } from "./editor-icons";
 import { PreviewFrame } from "./preview-frame";
@@ -58,6 +59,8 @@ type Props = {
   onMailboxChange: (mailboxId: string) => void;
   onClose: () => void;
   onSent: () => void;
+  /** Called once a draft has been kept on closing, or thrown away. */
+  onDraftChange?: (change: "saved" | "discarded") => void;
 };
 
 const MODE_LABEL: Record<NonNullable<ComposeDraft["mode"]>, string> = {
@@ -100,6 +103,7 @@ export function ComposeDialog({
   onMailboxChange,
   onClose,
   onSent,
+  onDraftChange,
 }: Props) {
   const [form, setForm] = useState(draft);
   const format: BodyFormat = form.format ?? "text";
@@ -108,7 +112,13 @@ export function ComposeDialog({
   const [previewWidth, setPreviewWidth] = useState<"desktop" | "phone">("desktop");
   const [expanded, setExpanded] = useState(false);
   const formatMemo = useRef<FormatMemo>(null);
-  const preferenceApplied = useRef(false);
+  const setUp = useRef<ComposeDraft | null>(null);
+  /** "auto" follows the From address; otherwise a mailbox id, "default" or "none". */
+  const [signatureChoice, setSignatureChoice] = useState("auto");
+  /** The signature now in the body, so it can be swapped rather than stacked. */
+  const placedSignature = useRef("");
+  const lastMailbox = useRef(mailbox.id);
+  const lastSaved = useRef("");
   const [files, setFiles] = useState<File[]>([]);
   const [showCc, setShowCc] = useState(Boolean(draft.cc || draft.bcc));
   const [status, setStatus] = useState<string | null>(null);
@@ -117,8 +127,7 @@ export function ComposeDialog({
   const [avatarAt, setAvatarAt] = useState<number | null>(null);
   const [contacts, setContacts] = useState<SuggestContact[]>([]);
   const draftId = useRef(draft.draftId);
-  const lastDraft = useRef(draft);
-  const title = MODE_LABEL[draft.mode ?? "compose"];
+  const title = draft.draftId ? "Draft" : MODE_LABEL[draft.mode ?? "compose"];
   const signaturePrefs = useSignatureStore((state) => state.prefs);
   const signatureReady = useSignatureStore((state) => state.ready);
   const hydrateSignature = useSignatureStore((state) => state.hydrate);
@@ -150,23 +159,72 @@ export function ComposeDialog({
     };
   }, []);
 
-  useEffect(() => {
-    const draftChanged = lastDraft.current !== draft;
-    lastDraft.current = draft;
-    draftId.current = draft.draftId;
+  function signatureFor(choice: string, mailboxId: string): string {
+    if (choice === "none") return "";
+    if (choice === "auto") return signatureHtml(signaturePrefs, mailboxId);
+    if (choice === "default") return signaturePrefs.html;
+    return signaturePrefs.byMailbox[choice] ?? "";
+  }
 
-    setForm((current) => {
-      const source = draftChanged ? draft : current;
-      if (!signatureReady) return source;
-      const include = shouldIncludeSignature(signaturePrefs, source.mode);
-      const text = applySignature(
-        source.text,
-        include ? signatureText(signaturePrefs, mailbox.id) : "",
-      );
-      if (text === source.text && source === current) return current;
-      return { ...source, text };
-    });
-  }, [draft, mailbox.id, signaturePrefs, signatureReady]);
+  function withSignature(current: ComposeDraft, signature: string): ComposeDraft {
+    const previous = placedSignature.current;
+    placedSignature.current = signature;
+    if ((current.format ?? "text") === "text") {
+      return { ...current, text: applySignature(current.text, htmlToText(signature), htmlToText(previous)) };
+    }
+    const body = current.html ?? "";
+    // A whole document pasted in as code is left exactly as it was written.
+    if (current.format === "html" && isFullDocument(body)) return current;
+    return { ...current, html: placeSignature(body, signature) };
+  }
+
+  /*
+   * A message is set up once the signatures are known. A new one opens in the format
+   * the last was written in, the rich editor if there was none, signed for the From
+   * address. A draft opened again is shown just as it was left.
+   */
+  useEffect(() => {
+    if (!signatureReady || setUp.current === draft) return;
+    setUp.current = draft;
+    draftId.current = draft.draftId;
+    formatMemo.current = null;
+    lastSaved.current = "";
+    setSignatureChoice("auto");
+
+    if (draft.draftId && draft.format) {
+      placedSignature.current = signatureFor("auto", mailbox.id);
+      setForm(draft);
+      return;
+    }
+
+    placedSignature.current = "";
+    const format: BodyFormat = draft.format ?? (readPreference(FORMAT_KEY) === "text" ? "text" : "rich");
+    const start = { ...draft, format, html: format === "text" ? draft.html : (draft.html ?? textToHtml(draft.text)) };
+    const include = shouldIncludeSignature(signaturePrefs, draft.mode);
+    if (!include) setSignatureChoice("none");
+    setForm(withSignature(start, include ? signatureFor("auto", mailbox.id) : ""));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft, signatureReady]);
+
+  // Changing the From address changes the sign-off with it.
+  useEffect(() => {
+    if (lastMailbox.current === mailbox.id) return;
+    lastMailbox.current = mailbox.id;
+    // Its own signature, picked by hand, is what "this address" now means.
+    if (signatureChoice === mailbox.id) setSignatureChoice("auto");
+    if (signatureChoice !== "auto" || setUp.current !== draft) return;
+    setForm(withSignature(form, signatureFor("auto", mailbox.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mailbox.id]);
+
+  function chooseSignature(choice: string) {
+    if (choice === "manage") {
+      window.open("/settings/signature", "_blank", "noopener");
+      return;
+    }
+    setSignatureChoice(choice);
+    setForm(withSignature(form, signatureFor(choice, mailbox.id)));
+  }
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setMounted(true));
@@ -176,37 +234,12 @@ export function ComposeDialog({
   useHotkeys("modal", {
     send: () => void send(),
     // Full page, Escape steps back to the dialog rather than throwing the message away.
-    back: () => (expanded ? toggleExpanded() : onClose()),
+    back: () => (expanded ? toggleExpanded() : close()),
   });
 
   useEffect(() => {
     setExpanded(readPreference(EXPANDED_KEY) === "1");
   }, []);
-
-  /*
-   * A new message opens in the format the last one was written in, the rich editor if
-   * there was none. It waits for the signature, which is added to the typed text, so the
-   * converted body carries it.
-   */
-  useEffect(() => {
-    if (preferenceApplied.current || !signatureReady) return;
-    preferenceApplied.current = true;
-    const remembered = readPreference(FORMAT_KEY);
-    const preferred: BodyFormat = remembered === "text" ? "text" : "rich";
-    if (preferred !== "text") chooseFormat(preferred);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signatureReady]);
-
-  // Text changing underneath an untouched converted body — the signature, a new draft —
-  // is carried into it. Once the body has been edited it is left alone.
-  useEffect(() => {
-    const memo = formatMemo.current;
-    if (format === "text" || !memo || memo.html !== html || memo.text === form.text) return;
-    const next = textToHtml(form.text);
-    formatMemo.current = { text: form.text, html: next };
-    setForm((current) => ({ ...current, html: next }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.text]);
 
   function toggleExpanded() {
     setExpanded((current) => {
@@ -216,11 +249,11 @@ export function ComposeDialog({
   }
 
   useEffect(() => {
-    if (!form.to && !form.subject && !form.text && !form.html) return;
+    if (!hasContent()) return;
     const timer = setTimeout(() => void saveDraft(), AUTOSAVE_MS);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.to, form.cc, form.subject, form.text, form.html, form.format]);
+  }, [form.to, form.cc, form.bcc, form.subject, form.text, form.html, form.format]);
 
   function chooseFormat(next: BodyFormat) {
     if (next === format) return;
@@ -238,9 +271,27 @@ export function ComposeDialog({
       return;
     }
 
-    const moved = switchFormat({ text: form.text, html }, next, formatMemo.current);
-    formatMemo.current = moved.memo;
-    setForm((current) => ({ ...current, text: moved.text, html: moved.html, format: next }));
+    /*
+     * Between plain text and the rest, flipping back and forth without touching anything
+     * lands on exactly what was there. An edit made since the last switch is converted,
+     * and the signature is carried across as a signature, not as two lines of text.
+     */
+    const memo = formatMemo.current;
+    if (next !== "text") {
+      const kept = memo && memo.text === form.text ? memo.html : null;
+      const signature = placedSignature.current;
+      const nextHtml =
+        kept ?? placeSignature(textToHtml(applySignature(form.text, "", htmlToText(signature))), signature);
+      formatMemo.current = { text: form.text, html: nextHtml };
+      setForm((current) => ({ ...current, html: nextHtml, format: next }));
+      return;
+    }
+    const kept = memo && memo.html === html ? memo.text : null;
+    const signatureText = htmlToText(placedSignature.current);
+    // Set down again, so the sign-off keeps a blank line above it to write on.
+    const text = kept ?? applySignature(applySignature(htmlToText(html), "", signatureText), signatureText);
+    formatMemo.current = { text, html };
+    setForm((current) => ({ ...current, text, format: next }));
   }
 
   /*
@@ -254,26 +305,65 @@ export function ComposeDialog({
     return { text: htmlToText(source), html: asHtmlDocument(withImages), images };
   }
 
-  async function saveDraft() {
+  function hasContent(): boolean {
+    const words = format === "text" ? form.text : htmlToText(html);
+    const signature = htmlToText(placedSignature.current).trim();
+    const written = (signature ? words.replace(signature, "") : words).trim();
+    return Boolean(form.to.trim() || form.cc.trim() || form.bcc.trim() || form.subject.trim() || written);
+  }
+
+  /** Keeps the message as a draft. Resolves true once it is saved, or already was. */
+  async function saveDraft(): Promise<boolean> {
+    const content = JSON.stringify({
+      mailboxId: mailbox.id,
+      to: form.to,
+      cc: form.cc,
+      bcc: form.bcc,
+      subject: form.subject,
+      text: form.text,
+      html: format === "text" ? undefined : html,
+      format,
+      // The Drafts list shows a snippet, which should read as words rather than tags.
+      snippet: format === "text" ? form.text : htmlToText(html),
+      inReplyTo: form.inReplyTo,
+      references: form.references,
+      threadId: form.threadId,
+    });
+    if (content === lastSaved.current) return true;
     const response = await fetch("/api/drafts", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        id: draftId.current,
-        mailboxId: mailbox.id,
-        to: form.to,
-        cc: form.cc,
-        subject: form.subject,
-        // The Drafts list shows a snippet, which should read as words rather than tags.
-        text: outgoingBody().text,
-        inReplyTo: form.inReplyTo,
-        threadId: form.threadId,
-      }),
+      body: `{"id":${JSON.stringify(draftId.current ?? null)},${content.slice(1)}`,
     });
-    if (!response.ok) return;
+    if (!response.ok) return false;
     const payload = (await response.json()) as { id: string };
     draftId.current = payload.id;
+    lastSaved.current = content;
     setStatus("Draft saved");
+    return true;
+  }
+
+  /** Closing keeps what was written; there is a Discard button for throwing it away. */
+  function close() {
+    if (!hasContent()) {
+      onClose();
+      return;
+    }
+    const saving = saveDraft();
+    onClose();
+    void saving.then((saved) => {
+      if (saved) onDraftChange?.("saved");
+    });
+  }
+
+  async function discard() {
+    const id = draftId.current;
+    onClose();
+    if (!id) return;
+    await fetch(`/api/drafts?id=${encodeURIComponent(id)}&mailbox=${encodeURIComponent(mailbox.id)}`, {
+      method: "DELETE",
+    }).catch(() => undefined);
+    onDraftChange?.("discarded");
   }
 
   async function send() {
@@ -375,7 +465,7 @@ export function ComposeDialog({
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               className="btn btn-quiet !h-7 !px-2 text-[13px]"
               aria-label="Close compose"
             >
@@ -593,7 +683,30 @@ export function ComposeDialog({
           <button type="button" className="btn btn-ghost text-xs" onClick={() => void saveDraft()}>
             Save draft
           </button>
-          {status && <span className="ml-auto text-xs text-[var(--ink-muted)]">{status}</span>}
+          <select
+            className="field compose-signature"
+            value={signatureChoice}
+            onChange={(event) => chooseSignature(event.target.value)}
+            aria-label="Signature"
+          >
+            <option value="auto">Signature for {mailbox.address}</option>
+            {signaturePrefs.html ? <option value="default">Default signature</option> : null}
+            {mailboxes
+              .filter(
+                (entry) => entry.id !== mailbox.id && mailboxSignatureMode(signaturePrefs, entry.id) === "custom",
+              )
+              .map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  Signature for {entry.address}
+                </option>
+              ))}
+            <option value="none">No signature</option>
+            <option value="manage">Manage signatures…</option>
+          </select>
+          {status && <span className="text-xs text-[var(--ink-muted)]">{status}</span>}
+          <button type="button" className="btn btn-ghost ml-auto text-xs text-[var(--danger)]" onClick={() => void discard()}>
+            Discard
+          </button>
         </footer>
       </div>
     </div>

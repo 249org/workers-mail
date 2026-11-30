@@ -5,6 +5,7 @@ import { deliveryLog, messages, type Addr } from "@/lib/db/schema";
 import { newId } from "@/lib/ids";
 import { buildRawMessage, generateMessageId, type OutboundAttachment } from "./build";
 import { domainOf, normalizeAddress } from "./address";
+import { draftKey } from "./drafts";
 import { buildSnippet, parseMime } from "./mime";
 import { folderByRole, mailboxByAddress, type Mailbox } from "./mailboxes";
 import { canSendAs } from "./routing";
@@ -226,6 +227,7 @@ async function writeSentCopy(
           eq(messages.draft, true),
         ),
       );
+    await deps.bucket.delete(draftKey(mailbox.id, draftId));
   }
 
   return stored.id;

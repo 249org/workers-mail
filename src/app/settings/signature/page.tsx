@@ -13,7 +13,7 @@ export default async function SignaturePage() {
   return (
     <>
       <PageHeader title="Signature">
-        The sign-off appended to mail you send. Plain text. Optional wording per mailbox.
+        The sign-off added to mail you send, with its own formatting, links and logo. Each address can have its own.
       </PageHeader>
       <SettingsBody flush>
         <SignatureForm mailboxes={mailboxes.map(publicMailbox)} />

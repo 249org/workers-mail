@@ -106,6 +106,15 @@ export function toEmailHtml(fragment: string, parser: DOMParser = new DOMParser(
     if (parent.tagName === "LI" && element.tagName === "P") setProperty(element, "margin-top", "0");
   }
 
+  // The editor keeps a line open below the sign-off; the mail ends with it.
+  let last = body.lastElementChild;
+  while (last?.tagName === "P" && !last.textContent?.trim() && !last.querySelector("img")) {
+    if (!last.previousElementSibling?.hasAttribute("data-signature")) break;
+    const above: Element | null = last.previousElementSibling;
+    last.remove();
+    last = above;
+  }
+
   /*
    * An empty paragraph — a blank line typed between two others, or a table cell nobody
    * has filled yet — has no height in a mail client, so blank lines closed up and empty
@@ -117,6 +126,52 @@ export function toEmailHtml(fragment: string, parser: DOMParser = new DOMParser(
     }
   }
 
+  // The sign-off sits a little apart from the message above it.
+  for (const block of Array.from(body.querySelectorAll("[data-signature]"))) {
+    addDefaults(block, "margin-top:16px");
+  }
+
   if (alreadyWrapped(body)) return body.innerHTML;
   return `<div style="${BODY_STYLE}">${body.innerHTML}</div>`;
+}
+
+const QUOTE_HEADER = /wrote:\s*$/;
+
+/**
+ * Puts a sign-off into a message written in the editor, or takes it out.
+ *
+ * An existing signature block is replaced in place, so changing the From address swaps
+ * one sign-off for another. A new one goes below what has been written and above any
+ * quoted reply, and there is always a line above it to write on.
+ */
+export function placeSignature(html: string, signature: string, parser: DOMParser = new DOMParser()): string {
+  const doc = parser.parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html");
+  const body = doc.body;
+  const existing = body.querySelector(":scope > [data-signature]");
+
+  if (!signature.trim()) {
+    existing?.remove();
+    return body.innerHTML;
+  }
+
+  if (existing) {
+    existing.innerHTML = signature;
+    return body.innerHTML;
+  }
+
+  const block = doc.createElement("div");
+  block.setAttribute("data-signature", "");
+  block.innerHTML = signature;
+
+  // A quoted reply opens with "On … wrote:" just above its quote block.
+  const quote = Array.from(body.children).find(
+    (child) =>
+      child.tagName === "BLOCKQUOTE" &&
+      QUOTE_HEADER.test(child.previousElementSibling?.textContent ?? ""),
+  );
+  const anchor = quote?.previousElementSibling ?? null;
+  body.insertBefore(block, anchor);
+
+  if (block === body.firstElementChild) body.insertBefore(doc.createElement("p"), block);
+  return body.innerHTML;
 }
