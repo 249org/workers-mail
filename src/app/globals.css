@@ -309,8 +309,38 @@ html[data-nav="floating"] .frame-main {
   display: none;
 }
 
-.sidebar:not([data-collapsed]) .tip-side::after {
+/* The sidebar draws its labels above the page instead; see `.side-tip`. */
+.sidebar .tip-side::after {
   display: none;
+}
+
+.side-tip {
+  position: fixed;
+  z-index: 80;
+  padding: 0.25rem 0.5rem;
+  border-radius: 8px;
+  background: light-dark(#0b0b0c, #2a2a2d);
+  color: #f4f4f2;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: pre;
+  box-shadow: 0 6px 20px -6px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  transform: translateY(-50%);
+  animation: side-tip-in 100ms ease;
+}
+
+@keyframes side-tip-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-tip {
+    animation: none;
+  }
 }
 
 .sidebar-brand {

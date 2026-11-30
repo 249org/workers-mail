@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import type { PublicMailbox } from "@/lib/mail/mailboxes";
 import { resolveDark } from "@/lib/appearance";
@@ -42,8 +43,19 @@ export function Sidebar({
   status?: ReactNode;
   children: ReactNode;
 }) {
+  const tips = useSideTips(collapsed);
   return (
-    <aside className="sidebar" data-collapsed={collapsed ? "" : undefined} aria-label={label}>
+    <aside
+      className="sidebar"
+      data-collapsed={collapsed ? "" : undefined}
+      aria-label={label}
+      onPointerOver={tips.show}
+      onPointerLeave={tips.hide}
+      onFocus={tips.show}
+      onBlur={tips.hide}
+      onClick={tips.hide}
+    >
+      {tips.label}
       <div className="sidebar-brand">
         <Link href="/mail" className="sidebar-brand-link tip tip-side" data-tip="Workers Mail" onClick={onNavigate}>
           <span className="sidebar-mark" aria-hidden>
@@ -131,4 +143,60 @@ function ModeToggle() {
       <MailIcon name={dark ? "sun" : "moon"} />
     </button>
   );
+}
+
+type SideTip = { text: string; top: number; left: number };
+
+/*
+ * The sidebar's labels are drawn over the page rather than inside the sidebar: the panel
+ * and its scrolling folder list both clip what spills out of them, and a label that
+ * belongs beside an icon spills out by design. Folded, every item has one; open, only
+ * the icon buttons do, since the rest already show their names.
+ */
+function useSideTips(collapsed: boolean) {
+  const [tip, setTip] = useState<SideTip | null>(null);
+
+  useEffect(() => {
+    if (!tip) return;
+    const clear = () => setTip(null);
+    window.addEventListener("scroll", clear, true);
+    window.addEventListener("resize", clear);
+    return () => {
+      window.removeEventListener("scroll", clear, true);
+      window.removeEventListener("resize", clear);
+    };
+  }, [tip]);
+
+  useEffect(() => setTip(null), [collapsed]);
+
+  function show(event: PointerEvent<HTMLElement> | FocusEvent<HTMLElement>) {
+    const target = (event.target as Element).closest<HTMLElement>(".tip-side[data-tip]");
+    if (!target || target.getAttribute("aria-expanded") === "true") {
+      setTip(null);
+      return;
+    }
+    if (!collapsed && !target.classList.contains("sidebar-icon-btn")) {
+      setTip(null);
+      return;
+    }
+    const box = target.getBoundingClientRect();
+    const text = target.dataset.tip ?? "";
+    setTip((current) =>
+      current?.text === text && current.top === box.top + box.height / 2
+        ? current
+        : { text, top: box.top + box.height / 2, left: box.right + 10 },
+    );
+  }
+
+  const label =
+    tip && typeof document !== "undefined"
+      ? createPortal(
+          <span className="side-tip" role="tooltip" style={{ top: tip.top, left: tip.left }}>
+            {tip.text}
+          </span>,
+          document.body,
+        )
+      : null;
+
+  return { show, hide: () => setTip(null), label };
 }
