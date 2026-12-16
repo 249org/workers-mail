@@ -542,10 +542,6 @@ html[data-nav="floating"] .frame-main {
   padding: 0;
 }
 
-.sidebar[data-collapsed] .sidebar-switcher-menu {
-  top: 0;
-  left: calc(100% + 10px);
-}
 
 .sidebar-bottom {
   border-top: 1px solid var(--frame-border);
@@ -661,9 +657,7 @@ html[data-nav="floating"] .frame-main {
 }
 
 .sidebar-switcher-menu {
-  position: absolute;
-  top: calc(100% - 0.25rem);
-  left: 0.5rem;
+  z-index: 70;
   width: 15rem;
 }
 
@@ -2804,29 +2798,17 @@ html[data-scheme="dark"] .message-body[data-kind="plain"] {
   }
 }
 
+/* Drawn over the page beside its button; the position comes from the button itself. */
 .account-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  z-index: 70;
   width: 16.5rem;
+  max-height: calc(100dvh - 1rem);
+  overflow-y: auto;
   transform-origin: top right;
 }
 
-/* From the foot of the rail it opens beside the button and grows upwards. */
-/* From the foot of the open sidebar it opens upwards, the width of the sidebar. */
-.account-menu[data-placement="up"] {
-  top: auto;
-  right: auto;
-  bottom: calc(100% + 8px);
-  left: 0;
-  transform-origin: bottom left;
-}
-
+.account-menu[data-placement="up"],
 .account-menu[data-placement="rail"] {
-  top: auto;
-  right: auto;
-  bottom: 0;
-  left: calc(100% + 10px);
   transform-origin: bottom left;
 }
 

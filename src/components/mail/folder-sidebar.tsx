@@ -1,10 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import type { PublicMailbox } from "@/lib/mail/mailboxes";
 import { parseFolderName, partitionFolders } from "@/lib/mail/folder-name";
-import { navigateMailFolder, useMailStore, type FolderSummary } from "@/lib/mail/view-store";
+import {
+  navigateMailFolder,
+  useMailStore,
+  type FolderSummary,
+} from "@/lib/mail/view-store";
 import { formatRelative } from "@/lib/format";
 import { describeImapError } from "@/lib/transport/imap-error";
 import { toast } from "sonner";
@@ -13,6 +25,7 @@ import { FolderAppearancePicker } from "./folder-appearance-picker";
 import { folderColorVar, isFolderIcon } from "@/lib/mail/folder-appearance";
 import { useContextMenu } from "@/components/ui/context-menu";
 import { useDismiss } from "@/components/ui/use-dismiss";
+import { Anchored } from "@/components/ui/anchored";
 import { Sidebar, type SidebarUser } from "@/components/shell/sidebar";
 import type { StreamState } from "./use-mail-stream";
 
@@ -82,18 +95,30 @@ export function FolderSidebar({
   const syncError = useMailStore((state) => state.syncError);
   const lastSyncedAt = useMailStore((state) => state.lastSyncedAt);
   const creating = useMailStore((state) => state.creatingFolder);
-  const { system, custom } = useMemo(() => partitionFolders(folders), [folders]);
+  const { system, custom } = useMemo(
+    () => partitionFolders(folders),
+    [folders],
+  );
   const [folded, toggleFolded] = useFoldedGroup();
   // A group holding the folder on screen never hides it, and a folded sidebar has no
   // room for a group's heading, so its folders simply follow the others.
-  const groupOpen = collapsed || !folded || custom.some((folder) => folder.id === activeFolderId) || creating;
+  const groupOpen =
+    collapsed ||
+    !folded ||
+    custom.some((folder) => folder.id === activeFolderId) ||
+    creating;
 
   const status = (
     <div className="sidebar-status">
       <div className="flex items-center justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-2 tip tip-side" data-tip={STREAM_LABEL[streamState]}>
+        <span
+          className="flex min-w-0 items-center gap-2 tip tip-side"
+          data-tip={STREAM_LABEL[streamState]}
+        >
           <span className="status-dot" data-state={streamState} aria-hidden />
-          <span className="sidebar-label truncate">{STREAM_LABEL[streamState]}</span>
+          <span className="sidebar-label truncate">
+            {STREAM_LABEL[streamState]}
+          </span>
         </span>
         {mailbox.type === "external_imap" && (
           <button
@@ -105,14 +130,22 @@ export function FolderSidebar({
             aria-label={syncing ? "Syncing" : "Sync now"}
           >
             <MailIcon name="sync" />
-            <span className="sidebar-label">{syncing ? "Syncing" : "Sync"}</span>
+            <span className="sidebar-label">
+              {syncing ? "Syncing" : "Sync"}
+            </span>
           </button>
         )}
       </div>
       {mailbox.type === "external_imap" && (
-        <p className="sidebar-label num mt-1 truncate">Synced {formatRelative(lastSyncedAt)}</p>
+        <p className="sidebar-label num mt-1 truncate">
+          Synced {formatRelative(lastSyncedAt)}
+        </p>
       )}
-      {syncError && <p className="sidebar-label mt-1.5 text-[var(--danger)]">{describeImapError(syncError)}</p>}
+      {syncError && (
+        <p className="sidebar-label mt-1.5 text-[var(--danger)]">
+          {describeImapError(syncError)}
+        </p>
+      )}
     </div>
   );
 
@@ -150,7 +183,12 @@ export function FolderSidebar({
         </button>
       </div>
 
-      <MailboxSwitcher mailbox={mailbox} mailboxes={mailboxes} collapsed={collapsed} onNavigate={onNavigate} />
+      <MailboxSwitcher
+        mailbox={mailbox}
+        mailboxes={mailboxes}
+        collapsed={collapsed}
+        onNavigate={onNavigate}
+      />
 
       <nav className="sidebar-nav scroll-thin" aria-label="Folders">
         {system.map((folder) => (
@@ -185,7 +223,10 @@ export function FolderSidebar({
                 />
               ))}
               {creating && !collapsed ? (
-                <CreateFolderForm mailboxId={mailbox.id} onCreated={onNavigate} />
+                <CreateFolderForm
+                  mailboxId={mailbox.id}
+                  onCreated={onNavigate}
+                />
               ) : (
                 <button
                   type="button"
@@ -225,9 +266,11 @@ function MailboxSwitcher({
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(open, root, close);
+  useDismiss(open, [root, menu], close);
 
   const pick = () => {
     close();
@@ -237,6 +280,7 @@ function MailboxSwitcher({
   return (
     <div ref={root} className="sidebar-head">
       <button
+        ref={button}
         type="button"
         className="sidebar-switcher tip tip-side"
         data-tip={mailbox.address}
@@ -251,36 +295,69 @@ function MailboxSwitcher({
             {(mailbox.address.match(/[\p{L}\p{N}]/u)?.[0] ?? "@").toUpperCase()}
           </span>
         ) : (
-          <MailIcon name="mailbox" className="shrink-0 text-[var(--frame-muted)]" />
+          <MailIcon
+            name="mailbox"
+            className="shrink-0 text-[var(--frame-muted)]"
+          />
         )}
-        <span className="sidebar-label min-w-0 flex-1 truncate text-left">{mailbox.address}</span>
-        <MailIcon name="chevron" className="sidebar-label shrink-0 text-[var(--frame-muted)]" />
+        <span className="sidebar-label min-w-0 flex-1 truncate text-left">
+          {mailbox.address}
+        </span>
+        <MailIcon
+          name="chevron"
+          className="sidebar-label shrink-0 text-[var(--frame-muted)]"
+        />
       </button>
       {open ? (
-        <div id={menuId} role="menu" className="menu sidebar-switcher-menu">
-          {mailboxes.map((entry) => (
-            <Link
-              key={entry.id}
-              href={`/mail/${entry.id}`}
-              role="menuitem"
-              className="menu-item"
-              aria-current={entry.id === mailbox.id ? "true" : undefined}
-              onClick={pick}
+        <Anchored
+          anchor={button}
+          placement={collapsed ? "beside-start" : "below-start"}
+        >
+          {(position) => (
+            <div
+              ref={menu}
+              id={menuId}
+              role="menu"
+              className="menu sidebar-switcher-menu"
+              style={position}
             >
-              <span className="min-w-0 flex-1 truncate">{entry.address}</span>
-              <span className="eyebrow shrink-0 text-muted-foreground">
-                {entry.type === "native" ? "Domain" : "IMAP"}
-              </span>
-            </Link>
-          ))}
-          <div className="menu-rule" />
-          <Link href="/settings/mailboxes/new" role="menuitem" className="menu-item" onClick={pick}>
-            Add mailbox
-          </Link>
-          <Link href="/settings/mailboxes" role="menuitem" className="menu-item" onClick={pick}>
-            Manage mailboxes
-          </Link>
-        </div>
+              {mailboxes.map((entry) => (
+                <Link
+                  key={entry.id}
+                  href={`/mail/${entry.id}`}
+                  role="menuitem"
+                  className="menu-item"
+                  aria-current={entry.id === mailbox.id ? "true" : undefined}
+                  onClick={pick}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {entry.address}
+                  </span>
+                  <span className="eyebrow shrink-0 text-muted-foreground">
+                    {entry.type === "native" ? "Domain" : "IMAP"}
+                  </span>
+                </Link>
+              ))}
+              <div className="menu-rule" />
+              <Link
+                href="/settings/mailboxes/new"
+                role="menuitem"
+                className="menu-item"
+                onClick={pick}
+              >
+                Add mailbox
+              </Link>
+              <Link
+                href="/settings/mailboxes"
+                role="menuitem"
+                className="menu-item"
+                onClick={pick}
+              >
+                Manage mailboxes
+              </Link>
+            </div>
+          )}
+        </Anchored>
       ) : null}
     </div>
   );
@@ -297,7 +374,12 @@ function FolderLink({
   active: boolean;
   onNavigate?: () => void;
 }) {
-  const unread = folder.unread > 0 ? (folder.unread > 99 ? "99+" : String(folder.unread)) : null;
+  const unread =
+    folder.unread > 0
+      ? folder.unread > 99
+        ? "99+"
+        : String(folder.unread)
+      : null;
   const isCustom = folder.role === "custom";
   const [renaming, setRenaming] = useState(false);
   const { bind } = useContextMenu();
@@ -307,7 +389,10 @@ function FolderLink({
     {
       type: "item" as const,
       label: "Open folder",
-      onSelect: () => { navigateMailFolder(mailboxId, folder.id); onNavigate?.(); },
+      onSelect: () => {
+        navigateMailFolder(mailboxId, folder.id);
+        onNavigate?.();
+      },
     },
     { type: "separator" as const },
     ...(isCustom
@@ -326,7 +411,11 @@ function FolderLink({
                 await useMailStore.getState().deleteFolder(folder.id);
                 toast(`"${folder.name}" deleted`);
               } catch (error) {
-                toast.error(error instanceof Error ? error.message : "Could not delete folder");
+                toast.error(
+                  error instanceof Error
+                    ? error.message
+                    : "Could not delete folder",
+                );
               }
             },
           },
@@ -346,7 +435,10 @@ function FolderLink({
       type: "custom" as const,
       id: "appearance",
       render: () => (
-        <FolderAppearancePicker folderId={folder.id} fallbackIcon={folderIconName(folder)} />
+        <FolderAppearancePicker
+          folderId={folder.id}
+          fallbackIcon={folderIconName(folder)}
+        />
       ),
     },
     ...(folder.icon || folder.color
@@ -379,10 +471,13 @@ function FolderLink({
       className="nav-row pressable tip tip-side"
       data-tip={folder.name}
       aria-current={active ? "page" : undefined}
-      aria-label={unread ? `${folder.name}, ${folder.unread} unread` : folder.name}
+      aria-label={
+        unread ? `${folder.name}, ${folder.unread} unread` : folder.name
+      }
       {...bind(menuItems)}
       onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
         event.preventDefault();
         navigateMailFolder(mailboxId, folder.id);
         onNavigate?.();
@@ -390,7 +485,9 @@ function FolderLink({
     >
       <span className="flex min-w-0 items-center gap-2.5">
         <MailIcon
-          name={isFolderIcon(folder.icon) ? folder.icon : folderIconName(folder)}
+          name={
+            isFolderIcon(folder.icon) ? folder.icon : folderIconName(folder)
+          }
           style={{ color: folderColorVar(folder.color) ?? undefined }}
         />
         <span className="sidebar-label truncate">{folder.name}</span>
@@ -421,7 +518,10 @@ function RenameFolderForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     const parsed = parseFolderName(name);
-    if (!parsed.ok) { setError(parsed.error); return; }
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
     setSaving(true);
     try {
       await useMailStore.getState().renameFolder(folder.id, parsed.name);
@@ -441,10 +541,20 @@ function RenameFolderForm({
         value={name}
         disabled={saving}
         aria-label="Rename folder"
-        onChange={(e) => { setName(e.target.value); if (error) setError(null); }}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onDone(); } }}
+        onChange={(e) => {
+          setName(e.target.value);
+          if (error) setError(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onDone();
+          }
+        }}
       />
-      {error && <p className="mt-1 px-2 text-[12px] text-[var(--danger)]">{error}</p>}
+      {error && (
+        <p className="mt-1 px-2 text-[12px] text-[var(--danger)]">{error}</p>
+      )}
     </form>
   );
 }
@@ -479,7 +589,11 @@ function CreateFolderForm({
       navigateMailFolder(mailboxId, folder.id);
       onCreated?.();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not create the folder.");
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Could not create the folder.",
+      );
       setSaving(false);
     }
   }
@@ -505,7 +619,9 @@ function CreateFolderForm({
           }
         }}
       />
-      {error && <p className="mt-1 px-2.5 text-[12px] text-[var(--danger)]">{error}</p>}
+      {error && (
+        <p className="mt-1 px-2.5 text-[12px] text-[var(--danger)]">{error}</p>
+      )}
     </form>
   );
 }
