@@ -2,6 +2,7 @@
 
 import { useCallback, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { signOut } from "@/lib/auth/account-cache";
 import Link from "next/link";
 import type { PublicMailbox } from "@/lib/mail/mailboxes";
 import { avatarSrc } from "@/lib/mail/profile-photo";
@@ -38,11 +39,9 @@ export function AccountMenu({
 
   useDismiss(open, root, useCallback(() => setOpen(false), []));
 
-  async function signOut() {
+  async function leave() {
     setSigningOut(true);
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.replace("/login");
-    router.refresh();
+    await signOut();
   }
 
   return (
@@ -163,7 +162,7 @@ export function AccountMenu({
               className="account-item w-full text-left"
               style={{ color: "var(--danger)" }}
               disabled={signingOut}
-              onClick={() => void signOut()}
+              onClick={() => void leave()}
             >
               {signingOut ? "Signing out…" : "Sign out"}
             </button>

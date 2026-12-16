@@ -6,6 +6,7 @@ import { FirstRun } from "@/components/auth/first-run";
 import { LoginShell } from "@/components/auth/login-shell";
 import { OauthButtons } from "@/components/auth/oauth-buttons";
 import { MailIcon } from "@/components/mail/icons";
+import { switchAccount } from "@/lib/auth/account-cache";
 import {
   forgetSavedProfile,
   readSavedProfiles,
@@ -78,8 +79,7 @@ function SignUpForm({ oauth, onSignIn }: { oauth: { google: boolean }; onSignIn:
     }
     rememberSavedProfile(email);
     // A new account has no mail yet; connecting some is the next thing to do.
-    router.replace("/settings/mailboxes/new");
-    router.refresh();
+    switchAccount("/settings/mailboxes/new");
   }
 
   return (
@@ -164,8 +164,7 @@ function SignInForm({ oauth, onSignUp }: { oauth: { google: boolean }; onSignUp?
   function finish(signedInEmail: string) {
     if (remember) setProfiles(rememberSavedProfile(signedInEmail));
     else setProfiles(forgetSavedProfile(signedInEmail));
-    router.replace("/mail");
-    router.refresh();
+    switchAccount("/mail");
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {

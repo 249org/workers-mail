@@ -1,14 +1,13 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { LoginShell } from "@/components/auth/login-shell";
 import { OauthButtons } from "@/components/auth/oauth-buttons";
 import { LinkInboxWizard, type ImapDraft } from "@/components/mail/link-inbox-wizard";
 import { rememberSavedProfile } from "@/lib/auth/saved-profiles";
+import { switchAccount } from "@/lib/auth/account-cache";
 
 export function FirstRun({ encryptionReady }: { encryptionReady: boolean }) {
-  const router = useRouter();
   const [phase, setPhase] = useState<"start" | "account" | "link">("start");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -37,8 +36,7 @@ export function FirstRun({ encryptionReady }: { encryptionReady: boolean }) {
         throw new Error(payload.error ?? "That mailbox could not be connected.");
       }
       rememberSavedProfile(email || draft.address);
-      router.replace("/mail");
-      router.refresh();
+      switchAccount("/mail");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "That mailbox could not be connected.");
       setSubmitting(false);

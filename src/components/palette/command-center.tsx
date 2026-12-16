@@ -15,6 +15,7 @@ import { ShortcutHelp } from "@/components/mail/shortcut-help";
 import { OnboardingTour } from "@/components/mail/onboarding-tour";
 import { useOnboardingStore } from "@/lib/onboarding-store";
 import { hasSeenTutorial } from "@/lib/onboarding";
+import { signOut } from "@/lib/auth/account-cache";
 
 let shownThisRuntime = false;
 
@@ -64,11 +65,7 @@ export function CommandCenter({ mailboxes }: Props) {
     const seen = new Set<string>();
     const merged = [
       ...appearanceCommands(prefs, setPrefs),
-      ...settingsCommands((href) => router.push(href), async () => {
-        await fetch("/api/auth/logout", { method: "POST" });
-        router.replace("/login");
-        router.refresh();
-      }),
+      ...settingsCommands((href) => router.push(href), signOut),
       ...extras,
     ];
     return merged.filter((command) => {

@@ -7,6 +7,7 @@ import type { PublicMailbox } from "@/lib/mail/mailboxes";
 import { resolveDark } from "@/lib/appearance";
 import { useAppearanceStore } from "@/lib/appearance-store";
 import { AccountMenu } from "@/components/account-menu";
+import { claimAccountCache } from "@/lib/auth/account-cache";
 import { BrandMark } from "@/components/brand/wordmark";
 import { MailIcon } from "@/components/mail/icons";
 
@@ -43,6 +44,9 @@ export function Sidebar({
   status?: ReactNode;
   children: ReactNode;
 }) {
+  // During render, not in an effect: the stores read these copies from their own
+  // effects, and a parent's effect runs after its children's.
+  if (typeof window !== "undefined") claimAccountCache(user.email);
   const tips = useSideTips(collapsed);
   return (
     <aside
