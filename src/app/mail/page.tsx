@@ -31,9 +31,11 @@ export default async function MailIndexPage() {
           <Link href="/settings/mailboxes/new" className="btn btn-primary">
             Link an inbox
           </Link>
-          <Link href="/settings/domains" className="btn btn-ghost">
-            Add a domain
-          </Link>
+          {user.role === "admin" ? (
+            <Link href="/settings/domains" className="btn btn-ghost">
+              Add a domain
+            </Link>
+          ) : null}
         </div>
       </div>
     </div>

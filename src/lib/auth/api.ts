@@ -150,6 +150,11 @@ export function errorResponse(error: unknown): Response {
   return Response.json({ error: `Something went wrong (ref ${ref})` }, { status: 500 });
 }
 
+/** Things that act on the whole workspace, or on the owner's Cloudflare account. */
+export function requireAdminUser(user: SessionUser): void {
+  if (user.role !== "admin") throw new ApiError(403, "Only the workspace admin can do that.");
+}
+
 export async function readJson<T>(request: Request): Promise<T> {
   try {
     return (await request.json()) as T;

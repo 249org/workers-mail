@@ -15,24 +15,133 @@ import {
 
 type Props = {
   setupNeeded: boolean;
+  canSignUp: boolean;
+  startOnSignUp: boolean;
   encryptionReady: boolean;
   oauth: { google: boolean };
 };
 
-export function AuthScreen({ setupNeeded, encryptionReady, oauth }: Props) {
+export function AuthScreen({ setupNeeded, canSignUp, startOnSignUp, encryptionReady, oauth }: Props) {
+  const [signingUp, setSigningUp] = useState(startOnSignUp);
   if (setupNeeded) return <FirstRun encryptionReady={encryptionReady} />;
+
+  if (signingUp) {
+    return (
+      <LoginShell
+        heading="Create your account"
+        lede={
+          oauth.google
+            ? "One click with Google. Or pick a Workers Mail password and connect your mail next."
+            : "Pick a Workers Mail password, then connect your mail."
+        }
+      >
+        <SignUpForm oauth={oauth} onSignIn={() => setSigningUp(false)} />
+      </LoginShell>
+    );
+  }
 
   return (
     <LoginShell
       heading="Sign in"
       lede="One click for Google. Or use your Workers Mail password."
     >
-      <SignInForm oauth={oauth} />
+      <SignInForm oauth={oauth} onSignUp={canSignUp ? () => setSigningUp(true) : undefined} />
     </LoginShell>
   );
 }
 
-function SignInForm({ oauth }: { oauth: { google: boolean } }) {
+function SignUpForm({ oauth, onSignIn }: { oauth: { google: boolean }; onSignIn: () => void }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "").trim().toLowerCase();
+    if (form.get("password") !== form.get("confirm")) {
+      setError("The two passwords are different.");
+      return;
+    }
+    setPending(true);
+    setError(null);
+    const response = await fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: form.get("name"), email, password: form.get("password") }),
+    }).catch(() => null);
+    if (!response?.ok) {
+      const payload = (await response?.json().catch(() => ({}))) as { error?: string } | undefined;
+      setError(payload?.error ?? "Something went wrong. Try again.");
+      setPending(false);
+      return;
+    }
+    rememberSavedProfile(email);
+    // A new account has no mail yet; connecting some is the next thing to do.
+    router.replace("/settings/mailboxes/new");
+    router.refresh();
+  }
+
+  return (
+    <form onSubmit={onSubmit}>
+      <OauthButtons intent="login" google={oauth.google} />
+      {oauth.google ? <p className="login-or">or</p> : null}
+      <Field label="Your name" htmlFor="signup-name">
+        <input id="signup-name" name="name" autoComplete="name" className="field" />
+      </Field>
+      <Field label="Email" htmlFor="signup-email">
+        <input
+          id="signup-email"
+          name="email"
+          type="email"
+          required
+          autoComplete="username"
+          className="field"
+        />
+      </Field>
+      <Field
+        label="Workers Mail password"
+        htmlFor="signup-password"
+        hint="At least 10 characters. Not your Gmail or Outlook password."
+      >
+        <input
+          id="signup-password"
+          name="password"
+          type="password"
+          required
+          minLength={10}
+          autoComplete="new-password"
+          className="field"
+        />
+      </Field>
+      <Field label="Password again" htmlFor="signup-confirm">
+        <input
+          id="signup-confirm"
+          name="confirm"
+          type="password"
+          required
+          minLength={10}
+          autoComplete="new-password"
+          className="field"
+        />
+      </Field>
+
+      {error && <ErrorNote>{error}</ErrorNote>}
+
+      <button type="submit" className="btn btn-primary mt-1 w-full" disabled={pending}>
+        {pending ? "Creating your account" : "Create account"}
+      </button>
+      <p className="mt-3 text-center text-[13px] text-muted-foreground">
+        Already have an account?{" "}
+        <button type="button" className="font-medium text-foreground hover:underline" onClick={onSignIn}>
+          Sign in
+        </button>
+      </p>
+    </form>
+  );
+}
+
+function SignInForm({ oauth, onSignUp }: { oauth: { google: boolean }; onSignUp?: () => void }) {
   const router = useRouter();
   const [step, setStep] = useState<"credentials" | "totp" | "forgot" | "forgot-sent">("credentials");
   const [pending, setPending] = useState(false);
@@ -356,6 +465,14 @@ function SignInForm({ oauth }: { oauth: { google: boolean } }) {
           Forgot password
         </button>
       </div>
+      {onSignUp ? (
+        <p className="mt-4 border-t border-[var(--border)] pt-4 text-center text-[13px] text-muted-foreground">
+          New here?{" "}
+          <button type="button" className="font-medium text-foreground hover:underline" onClick={onSignUp}>
+            Create an account
+          </button>
+        </p>
+      ) : null}
     </form>
   );
 }

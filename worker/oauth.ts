@@ -15,6 +15,7 @@ import { mailboxes, users } from "@/lib/db/schema";
 import { newId, randomToken } from "@/lib/ids";
 import { isEmailAddress, normalizeAddress } from "@/lib/mail/address";
 import { ensureDefaultFolders } from "@/lib/mail/mailboxes";
+import { signupsOpen } from "@/lib/auth/signups";
 import {
   authorizeUrl,
   createPkce,
@@ -153,10 +154,7 @@ export async function handleOauthCallback(
       returnTo = state.returnTo === "/mail" ? "/settings/mailboxes" : state.returnTo;
     } else if (state.intent === "setup" || !anyone) {
       if (anyone) {
-        if (!existingUser) {
-          throw new ApiError(403, "This workspace is already set up. Sign in, then link the mailbox.");
-        }
-        userId = existingUser.id;
+        userId = existingUser?.id ?? (await signUp(env, db, address, profile.name));
       } else {
         userId = newId("usr");
         await db.insert(users).values({
@@ -168,13 +166,7 @@ export async function handleOauthCallback(
         });
       }
     } else {
-      if (!existingUser) {
-        throw new ApiError(
-          403,
-          "No Workers Mail account for that address. Sign in, then connect it from Settings → Mailboxes.",
-        );
-      }
-      userId = existingUser.id;
+      userId = existingUser?.id ?? (await signUp(env, db, address, profile.name));
     }
 
     await upsertOauthMailbox(env, db, {
@@ -206,6 +198,37 @@ export async function handleOauthCallback(
       failTo,
     );
   }
+}
+
+/** A Google account new to this workspace becomes a member, if sign-ups are open. */
+async function signUp(
+  env: CloudflareEnv,
+  db: ReturnType<typeof createDb>,
+  address: string,
+  name: string | null,
+): Promise<string> {
+  if (!(await signupsOpen(env.SESSION_STORE))) {
+    throw new ApiError(
+      403,
+      "No Workers Mail account for that address, and sign-ups are closed. Ask whoever runs this workspace.",
+    );
+  }
+  const taken = await db
+    .select({ id: mailboxes.id })
+    .from(mailboxes)
+    .where(eq(mailboxes.address, address))
+    .limit(1);
+  if (taken.length > 0) throw new ApiError(409, "That address already has a mailbox on this workspace.");
+
+  const id = newId("usr");
+  await db.insert(users).values({
+    id,
+    email: address,
+    name,
+    passwordHash: await hashPassword(randomToken(32)),
+    role: "member",
+  });
+  return id;
 }
 
 export function parseOauthProvider(pathname: string): {

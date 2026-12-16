@@ -9,12 +9,13 @@ import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { passwordIssue } from "@/lib/auth/password";
 import { isEmailAddress } from "@/lib/mail/address";
 import { DEFAULT_SESSION_TTL_DAYS } from "@/lib/privacy";
+import { SIGNUPS_CLOSED, signupsOpen } from "@/lib/auth/signups";
 
 type RegisterBody = { email?: string; password?: string; name?: string };
 
 /**
- * Open only until the first account exists. After that the deployment is closed and
- * further accounts are created by an admin from settings.
+ * The first account is the admin. After that, anyone can make an account only while
+ * the admin has sign-ups open; those accounts are members.
  */
 export async function POST(request: Request): Promise<Response> {
   const cloudflare = env();
@@ -24,8 +25,9 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const db = createDb(cloudflare.DB);
-  if (await hasAnyUser(db)) {
-    return Response.json({ error: "This workspace is already set up." }, { status: 403 });
+  const first = !(await hasAnyUser(db));
+  if (!first && !(await signupsOpen(cloudflare.SESSION_STORE))) {
+    return Response.json({ error: SIGNUPS_CLOSED }, { status: 403 });
   }
 
   const body = (await request.json().catch(() => ({}))) as RegisterBody;
@@ -49,7 +51,7 @@ export async function POST(request: Request): Promise<Response> {
     email,
     name: body.name?.trim() || null,
     passwordHash: await hashPassword(password),
-    role: "admin",
+    role: first ? "admin" : "member",
     sessionTtlDays: DEFAULT_SESSION_TTL_DAYS,
   });
 

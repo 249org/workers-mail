@@ -1,5 +1,5 @@
 import { asc, eq } from "drizzle-orm";
-import { ApiError, authenticate, errorResponse, readJson } from "@/lib/auth/api";
+import { ApiError, authenticate, errorResponse, readJson, requireAdminUser } from "@/lib/auth/api";
 import { env as cloudflareEnv } from "@/lib/env";
 import { domains } from "@/lib/db/schema";
 import { newId } from "@/lib/ids";
@@ -27,6 +27,9 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   try {
     const { user, db, env } = await authenticate(request, cloudflareEnv());
+    // Domains are looked up and set up with the owner's Cloudflare token, so only the
+    // admin connects them; otherwise any account could claim a zone in that account.
+    requireAdminUser(user);
     const body = await readJson<CreateBody>(request);
     const name = body.name?.trim().toLowerCase() ?? "";
     if (!DOMAIN_PATTERN.test(name)) throw new ApiError(400, "Enter a valid domain name.");

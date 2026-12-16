@@ -6,13 +6,17 @@ import { mailboxUsage } from "@/lib/mail/queries";
 import { domains } from "@/lib/db/schema";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { HealthPanel } from "@/components/settings/health-panel";
+import { SignupToggle } from "@/components/settings/signup-toggle";
+import { signupsOpen } from "@/lib/auth/signups";
 import { PageHeader, SettingsBody } from "@/components/settings/page-header";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { title: "Overview" };
 
 export default async function SettingsOverviewPage() {
-  const { user, db } = await requireUser();
+  const { user, db, env } = await requireUser();
+  const admin = user.role === "admin";
+  const signups = admin ? await signupsOpen(env.SESSION_STORE) : false;
 
   const [mailboxes, domainRows] = await Promise.all([
     listMailboxes(db, user.id),
@@ -38,6 +42,10 @@ export default async function SettingsOverviewPage() {
     <>
       <PageHeader title="Overview">Everything here runs on infrastructure you control.</PageHeader>
       <SettingsBody flush>
+        {admin ? (
+          <SignupToggle initialOpen={signups} />
+        ) : null}
+
         <div className="stat-strip settings-flush">
           <Stat label="Domains" value={String(domainRows.length)} />
           <Stat label="Mailboxes" value={String(mailboxes.length)} />

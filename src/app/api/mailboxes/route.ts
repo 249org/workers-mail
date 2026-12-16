@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { ApiError, authenticate, errorResponse, readJson } from "@/lib/auth/api";
 import { env as cloudflareEnv } from "@/lib/env";
 import { domains, mailboxes } from "@/lib/db/schema";
@@ -92,7 +92,7 @@ export async function POST(request: Request): Promise<Response> {
       const domainRows = await db
         .select({ id: domains.id })
         .from(domains)
-        .where(eq(domains.name, domainOf(address)))
+        .where(and(eq(domains.name, domainOf(address)), eq(domains.ownerId, user.id)))
         .limit(1);
       const domain = domainRows[0];
       if (!domain) {
