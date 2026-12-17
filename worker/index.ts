@@ -1,7 +1,7 @@
 import nextHandler from "next-handler";
 import { createDb } from "@/lib/db";
 import { resolveRecipient } from "@/lib/mail/routing";
-import { pollExternalMailboxes } from "./cron";
+import { pollExternalMailboxes, retryQueuedMail } from "./cron";
 import { handleIngestBatch } from "./ingest";
 import { handleSend, handleSetup, handleTestConnection, handleForgotPassword } from "./routes";
 import { handleOauthCallback, handleOauthStart, parseOauthProvider } from "./oauth";
@@ -87,7 +87,10 @@ export default {
     env: CloudflareEnv,
     _ctx: ExecutionContext,
   ): Promise<void> {
-    await pollExternalMailboxes(env);
+    await Promise.all([
+      pollExternalMailboxes(env),
+      retryQueuedMail(env).catch((error) => console.warn("retrying queued mail failed", error)),
+    ]);
   },
 } satisfies ExportedHandler<CloudflareEnv>;
 

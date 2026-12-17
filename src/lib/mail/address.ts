@@ -1,6 +1,6 @@
 import type { Addr } from "@/lib/db/schema";
 
-const ADDRESS_PATTERN = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/;
+const ADDRESS_PATTERN = /^[^\s@,<>"()[\]:;]+@[^\s@,<>"()[\]:;]+\.[^\s@,<>"()[\]:;]+$/;
 
 export function isEmailAddress(value: string): boolean {
   return ADDRESS_PATTERN.test(value.trim());
@@ -18,6 +18,19 @@ export function localPartOf(address: string): string {
   return normalizeAddress(address).split("@")[0] ?? "";
 }
 
+/*
+ * An address as pasted from somewhere else often comes wrapped: in quotes, as a mailto
+ * link, or with the full stop of the sentence it ended. A server refuses all of those.
+ */
+function cleanAddress(value: string): string {
+  return normalizeAddress(
+    value
+      .trim()
+      .replace(/^mailto:/i, "")
+      .replace(/^["'`\[(<]+|["'`\])>.,;:]+$/g, ""),
+  );
+}
+
 /** Parses a comma-separated recipient list, tolerating `Name <a@b.c>` forms. */
 export function parseAddressList(input: string): Addr[] {
   const out: Addr[] = [];
@@ -27,11 +40,11 @@ export function parseAddressList(input: string): Addr[] {
     const angle = trimmed.match(/^(.*)<([^>]+)>$/);
     if (angle) {
       const name = angle[1]?.trim().replace(/^"|"$/g, "") ?? "";
-      const address = normalizeAddress(angle[2] ?? "");
+      const address = cleanAddress(angle[2] ?? "");
       if (isEmailAddress(address)) out.push(name ? { name, address } : { address });
       continue;
     }
-    const address = normalizeAddress(trimmed);
+    const address = cleanAddress(trimmed);
     if (isEmailAddress(address)) out.push({ address });
   }
   return out;

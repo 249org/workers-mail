@@ -11,7 +11,8 @@ import { folderByRole, mailboxByAddress, type Mailbox } from "./mailboxes";
 import { canSendAs } from "./routing";
 import { storeMessage } from "./store";
 import { smtpAuth } from "@/lib/transport/credentials";
-import { sendViaSmtp } from "@/lib/transport/smtp";
+import { sendViaSmtp, SmtpRefusedError } from "@/lib/transport/smtp";
+import { queueForRetry } from "./outbox";
 import { appendToSentMailbox } from "@/lib/transport/imap-push";
 import { smtpSavesToSentFolder } from "@/lib/transport/presets";
 import { plainTextToHtml } from "./sanitize";
@@ -57,6 +58,8 @@ export type SendResult = {
   storedMessageId: string | null;
   transport: "send_email" | "smtp";
   localDeliveries: LocalDelivery[];
+  /** Not delivered yet: the server asked to wait, and it will be tried again shortly. */
+  queued?: boolean;
 };
 
 export async function sendMessage(
@@ -94,34 +97,60 @@ export async function sendMessage(
 
   const transport: SendResult["transport"] =
     mailbox.type === "external_imap" ? "smtp" : "send_email";
+  const envelope: Envelope = {
+    to: request.to.map((addr) => addr.address),
+    cc: request.cc?.map((addr) => addr.address),
+    bcc: request.bcc?.map((addr) => addr.address),
+    subject: request.subject,
+  };
 
   try {
     if (transport === "smtp") {
-      const credentials = await smtpAuth(mailbox, deps.env, deps.db);
-      await sendViaSmtp(credentials, {
-        from: mailbox.address,
-        to: request.to.map((addr) => addr.address),
-        cc: request.cc?.map((addr) => addr.address),
-        bcc: request.bcc?.map((addr) => addr.address),
-        subject: request.subject,
-        raw: rawBytes,
-      });
+      await deliverBySmtp(deps, mailbox, envelope, rawBytes);
     } else {
       for (const recipient of recipients) {
         await deps.email.send(new EmailMessage(mailbox.address, recipient.address, raw));
       }
     }
   } catch (error) {
+    if (error instanceof SmtpRefusedError && error.temporary) {
+      await queueForRetry(deps, mailbox, envelope, rawBytes, describe(error), request.draftId);
+      await logDelivery(deps.db, mailbox.id, recipients, transport, "queued", describe(error));
+      return { messageId, storedMessageId: null, transport, localDeliveries: [], queued: true };
+    }
     await logDelivery(deps.db, mailbox.id, recipients, transport, "failed", describe(error));
     throw new SendError(`Delivery failed: ${describe(error)}`);
   }
 
   await logDelivery(deps.db, mailbox.id, recipients, transport, "sent");
+  return { messageId, transport, ...(await afterDelivery(deps, mailbox, rawBytes, recipients, request.draftId)) };
+}
 
-  const storedMessageId = await writeSentCopy(deps, mailbox, rawBytes, request.draftId);
+export type Envelope = { to: string[]; cc?: string[]; bcc?: string[]; subject: string };
+
+export async function deliverBySmtp(
+  deps: SendDeps,
+  mailbox: Mailbox,
+  envelope: Envelope,
+  rawBytes: Uint8Array,
+  delays?: number[],
+): Promise<void> {
+  const credentials = await smtpAuth(mailbox, deps.env, deps.db);
+  await sendViaSmtp(credentials, { from: mailbox.address, ...envelope, raw: rawBytes }, delays);
+}
+
+/** What follows a delivery: the Sent copy, the copy on the IMAP server, in-app inboxes. */
+export async function afterDelivery(
+  deps: SendDeps,
+  mailbox: Mailbox,
+  rawBytes: Uint8Array,
+  recipients: Addr[],
+  draftId?: string,
+): Promise<{ storedMessageId: string | null; localDeliveries: LocalDelivery[] }> {
+  const storedMessageId = await writeSentCopy(deps, mailbox, rawBytes, draftId);
   await fileOnServer(deps, mailbox, rawBytes);
   const localDeliveries = await deliverLocalCopies(deps, recipients, rawBytes);
-  return { messageId, storedMessageId, transport, localDeliveries };
+  return { storedMessageId, localDeliveries };
 }
 
 /**
@@ -233,7 +262,7 @@ async function writeSentCopy(
   return stored.id;
 }
 
-async function logDelivery(
+export async function logDelivery(
   db: Database,
   mailboxId: string,
   recipients: Addr[],
@@ -255,7 +284,7 @@ async function logDelivery(
   );
 }
 
-function describe(error: unknown): string {
+export function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 

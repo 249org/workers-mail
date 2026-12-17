@@ -646,9 +646,17 @@ export function MailWorkspace({
           onMailboxChange={setComposeMailboxId}
           onClose={() => setCompose(null)}
           onDraftChange={refreshDrafts}
-          onSent={() => {
+          onSent={(queued) => {
             setCompose(null);
-            toast.success("Message sent");
+            if (queued) {
+              toast("Sending is taking a little longer", {
+                description:
+                  "The mail server asked to wait. It will keep trying, and the message moves to Sent once it goes. If it can't be delivered, you'll get a note and it goes back to Drafts.",
+                duration: 10_000,
+              });
+            } else {
+              toast.success("Message sent");
+            }
             void useMailStore.getState().refreshFolders();
             void useMailStore.getState().fetchPage();
           }}

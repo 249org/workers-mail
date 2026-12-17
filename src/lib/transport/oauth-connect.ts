@@ -1,12 +1,22 @@
 import { connect as coreConnect, type CoreSocket } from "edgeport/core";
 import { _imapSessionFromSocket, type ImapSession } from "edgeport/imap";
-import { connect as smtpPasswordConnect, _sessionFromSocket, type SmtpSession } from "edgeport/smtp";
-import { encodeXoauth2, rewriteImapLogin, rewriteSmtpAuth } from "@/lib/oauth/xoauth2";
+import { _sessionFromSocket, type SmtpSession } from "edgeport/smtp";
+import {
+  encodeXoauth2,
+  rewriteImapLogin,
+  rewriteSmtpAuth,
+} from "@/lib/oauth/xoauth2";
 import type { MailAuth } from "./credentials";
 
-export async function connectImapSocket(credentials: MailAuth): Promise<CoreSocket> {
+export async function connectImapSocket(
+  credentials: MailAuth,
+): Promise<CoreSocket> {
   const tls =
-    credentials.tls === "starttls" ? "starttls" : credentials.tls === "implicit" ? "on" : "off";
+    credentials.tls === "starttls"
+      ? "starttls"
+      : credentials.tls === "implicit"
+        ? "on"
+        : "off";
   const socket = await coreConnect({
     hostname: credentials.hostname,
     port: credentials.port,
@@ -18,7 +28,10 @@ export async function connectImapSocket(credentials: MailAuth): Promise<CoreSock
   return rewriteWrites(socket, (line) => rewriteImapLogin(line, sasl));
 }
 
-function rewriteWrites(socket: CoreSocket, rewrite: (line: string) => string): CoreSocket {
+function rewriteWrites(
+  socket: CoreSocket,
+  rewrite: (line: string) => string,
+): CoreSocket {
   return {
     reader: socket.reader,
     writer: {
@@ -42,7 +55,10 @@ export async function openImap(credentials: MailAuth): Promise<ImapSession> {
       tls: credentials.tls,
       auth: {
         username: credentials.username,
-        password: credentials.mechanism === "xoauth2" ? "xoauth2" : credentials.password,
+        password:
+          credentials.mechanism === "xoauth2"
+            ? "xoauth2"
+            : credentials.password,
       },
       timeoutMs: 30_000,
     });
@@ -52,26 +68,29 @@ export async function openImap(credentials: MailAuth): Promise<ImapSession> {
   }
 }
 
-export async function openSmtp(credentials: MailAuth): Promise<SmtpSession> {
-  if (credentials.mechanism !== "xoauth2") {
-    return smtpPasswordConnect({
-      hostname: credentials.hostname,
-      port: credentials.port,
-      tls: credentials.tls,
-      auth: { username: credentials.username, password: credentials.password },
-      timeoutMs: 20_000,
-    });
-  }
-
-  const sasl = encodeXoauth2(credentials.username, credentials.password);
-  const socket = rewriteWrites(
-    await coreConnect({
-      hostname: credentials.hostname,
-      port: credentials.port,
-      tls: credentials.tls === "implicit" ? "on" : credentials.tls === "starttls" ? "starttls" : "off",
-      connectTimeoutMs: 20_000,
-    }),
-    (line) => rewriteSmtpAuth(line, sasl),
+export async function openSmtp(
+  credentials: MailAuth,
+  watch: (socket: CoreSocket) => CoreSocket = (socket) => socket,
+): Promise<SmtpSession> {
+  const xoauth2 = credentials.mechanism === "xoauth2";
+  const connected = await coreConnect({
+    hostname: credentials.hostname,
+    port: credentials.port,
+    tls:
+      credentials.tls === "implicit"
+        ? "on"
+        : credentials.tls === "starttls"
+          ? "starttls"
+          : "off",
+    connectTimeoutMs: 20_000,
+  });
+  const sasl = xoauth2
+    ? encodeXoauth2(credentials.username, credentials.password)
+    : "";
+  const socket = watch(
+    xoauth2
+      ? rewriteWrites(connected, (line) => rewriteSmtpAuth(line, sasl))
+      : connected,
   );
 
   try {
@@ -79,7 +98,13 @@ export async function openSmtp(credentials: MailAuth): Promise<SmtpSession> {
       hostname: credentials.hostname,
       port: credentials.port,
       tls: credentials.tls,
-      auth: { username: credentials.username, password: "xoauth2", mechanism: "PLAIN" },
+      auth: xoauth2
+        ? {
+            username: credentials.username,
+            password: "xoauth2",
+            mechanism: "PLAIN",
+          }
+        : { username: credentials.username, password: credentials.password },
       timeoutMs: 20_000,
     });
   } catch (error) {

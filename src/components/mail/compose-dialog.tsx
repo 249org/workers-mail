@@ -71,7 +71,8 @@ type Props = {
   draft: ComposeDraft;
   onMailboxChange: (mailboxId: string) => void;
   onClose: () => void;
-  onSent: () => void;
+  /** `queued` when the server asked to wait and the message will be sent shortly. */
+  onSent: (queued: boolean) => void;
   /** Called once a draft has been kept on closing, or thrown away. */
   onDraftChange?: (change: "saved" | "discarded") => void;
 };
@@ -483,6 +484,8 @@ export function ComposeDialog({
       })),
     ];
 
+    // A server that asks to wait is asked again for up to a minute before this returns.
+    const slow = setTimeout(() => setStatus("Still sending. The mail server asked to wait…"), 6_000);
     const response = await fetch("/api/mail/send", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -498,7 +501,7 @@ export function ComposeDialog({
         draftId: draftId.current,
         attachments,
       }),
-    });
+    }).finally(() => clearTimeout(slow));
 
     if (!response.ok) {
       const payload = (await response.json().catch(() => ({}))) as {
@@ -509,7 +512,8 @@ export function ComposeDialog({
       return;
     }
 
-    onSent();
+    const result = (await response.json().catch(() => ({}))) as { queued?: boolean };
+    onSent(result.queued === true);
   }
 
   // What the rich editor's preview shows is exactly what will be sent: the inline styles
