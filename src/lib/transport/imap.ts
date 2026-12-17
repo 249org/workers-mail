@@ -19,7 +19,7 @@ import { mailboxLeaf, roleForMailbox } from "./imap-folder-roles";
 import { describeImapError, isImapTimeout } from "./imap-error";
 
 const INCREMENTAL_BATCH = 8;
-const BACKFILL_BATCH = 24;
+const BACKFILL_BATCH = 12;
 /** How far below the cursor one backfill pass looks for candidates. */
 const BACKFILL_SPAN = 400;
 /** Full RFC822 bodies in one UID FETCH; keep this small so a slow host cannot stall the poll. */
@@ -147,6 +147,7 @@ export async function syncMailbox(
           mailbox,
           folder,
           options.backfill ?? false,
+          deadline,
         );
         summary.stored += result.stored;
         summary.scanned += result.scanned;
@@ -176,6 +177,8 @@ async function syncFolder(
   mailbox: Mailbox,
   folder: Folder,
   backfill: boolean,
+  /** Shared by every folder in the pass: storing mail is CPU, and a pass gets thirty seconds of it. */
+  deadline = Date.now() + PASS_BUDGET_MS,
 ): Promise<{ stored: number; scanned: number; caughtUp: boolean }> {
   const path =
     folder.remotePath ?? (folder.role === "inbox" ? "INBOX" : folder.name);
@@ -256,7 +259,6 @@ async function syncFolder(
   const batchSize = backfill ? BACKFILL_BATCH : INCREMENTAL_BATCH;
   const selected = missing.slice(-batchSize);
   const chunks = bodyChunks(selected, BODY_CHUNK, true);
-  const deadline = Date.now() + PASS_BUDGET_MS;
 
   let stored = 0;
   let scanned = 0;
