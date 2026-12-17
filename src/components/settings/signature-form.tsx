@@ -65,7 +65,7 @@ export function SignatureForm({ mailboxes }: { mailboxes: PublicMailbox[] }) {
       <PrefRow
         stack
         title="Include on"
-        hint="New messages get it by default. Replies and forwards stay clean unless you ask. You can always change it on the message itself."
+        hint="Turn one off to leave the signature out there. You can always change it on the message itself."
       >
         <div className="scheme-toggle mt-4" role="group" aria-label="When to include the signature">
           <Press active={local.includeOnNew} onClick={() => update({ includeOnNew: !local.includeOnNew })}>

@@ -12,8 +12,9 @@ import {
 } from "@/lib/signature";
 
 describe("parseSignature", () => {
-  it("defaults to on for new mail only", () => {
+  it("defaults to on for new mail, replies and forwards", () => {
     expect(parseSignature(null)).toEqual({ ...DEFAULT_SIGNATURE, byMailbox: {} });
+    expect(DEFAULT_SIGNATURE.includeOnReplies && DEFAULT_SIGNATURE.includeOnForwards).toBe(true);
     expect(parseSignature({ enabled: false, includeOnReplies: true }).enabled).toBe(false);
     expect(parseSignature({ includeOnReplies: true }).includeOnReplies).toBe(true);
     expect(parseSignature({ includeOnForwards: true }).includeOnForwards).toBe(true);
@@ -21,11 +22,19 @@ describe("parseSignature", () => {
 
   it("reads a plain-text signature saved by an earlier build as HTML", () => {
     const prefs = parseSignature({ text: "Best,\r\nAyman", byMailbox: { work: "Ops" } });
-    expect(prefs.version).toBe(2);
+    expect(prefs.version).toBe(3);
     expect(prefs.html).toContain("Best,");
     expect(prefs.html).toContain("Ayman");
     expect(signatureText(prefs, "home")).toBe("Best,\nAyman");
     expect(signatureText(prefs, "work")).toBe("Ops");
+  });
+
+  it("signs replies when an earlier build had saved its old default", () => {
+    const old = parseSignature({ version: 2, includeOnReplies: false, includeOnForwards: false });
+    expect(old.includeOnReplies && old.includeOnForwards).toBe(true);
+    const chosen = parseSignature({ version: 3, includeOnReplies: false, includeOnForwards: true });
+    expect(chosen.includeOnReplies).toBe(false);
+    expect(chosen.includeOnForwards).toBe(true);
   });
 
   it("keeps rich signatures as they are", () => {
@@ -52,7 +61,7 @@ describe("parseSignature", () => {
 
 describe("shouldIncludeSignature", () => {
   it("maps compose modes onto the include flags", () => {
-    const prefs = parseSignature({ includeOnNew: true, includeOnReplies: false, includeOnForwards: true });
+    const prefs = parseSignature({ version: 3, includeOnNew: true, includeOnReplies: false, includeOnForwards: true });
     expect(shouldIncludeSignature(prefs, "compose")).toBe(true);
     expect(shouldIncludeSignature(prefs, undefined)).toBe(true);
     expect(shouldIncludeSignature(prefs, "reply")).toBe(false);

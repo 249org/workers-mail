@@ -7,7 +7,7 @@ import { htmlToText, textToHtml } from "./mail/compose-html";
 export const MAX_SIGNATURE_CHARS = 300_000;
 
 export type SignaturePrefs = {
-  readonly version: 2;
+  readonly version: 3;
   enabled: boolean;
   includeOnNew: boolean;
   includeOnReplies: boolean;
@@ -19,11 +19,11 @@ export type SignaturePrefs = {
 };
 
 export const DEFAULT_SIGNATURE: SignaturePrefs = {
-  version: 2,
+  version: 3,
   enabled: true,
   includeOnNew: true,
-  includeOnReplies: false,
-  includeOnForwards: false,
+  includeOnReplies: true,
+  includeOnForwards: true,
   html: "",
   byMailbox: {},
 };
@@ -36,20 +36,25 @@ export class SignatureTooLargeError extends Error {
 }
 
 /*
- * Signatures saved before this build were plain text. They are read as the HTML they
+ * Signatures saved before version 2 were plain text. They are read as the HTML they
  * would have become, so nobody loses theirs to the change.
+ *
+ * Until version 3 replies and forwards went unsigned unless asked, and every save wrote
+ * that down, so an older "no" is the old default rather than a choice: it reads as yes.
  */
 export function parseSignature(value: unknown): SignaturePrefs {
   if (!value || typeof value !== "object") return { ...DEFAULT_SIGNATURE, byMailbox: {} };
   const record = value as Record<string, unknown>;
-  const rich = record.version === 2;
+  const version = typeof record.version === "number" ? record.version : 1;
+  const rich = version >= 2;
+  const chosen = version >= 3;
   const read = (entry: unknown) => (rich ? cleanSignatureHtml(entry) : fromText(entry));
   return {
-    version: 2,
+    version: 3,
     enabled: record.enabled !== false,
     includeOnNew: record.includeOnNew !== false,
-    includeOnReplies: record.includeOnReplies === true,
-    includeOnForwards: record.includeOnForwards === true,
+    includeOnReplies: !chosen || record.includeOnReplies !== false,
+    includeOnForwards: !chosen || record.includeOnForwards !== false,
     html: read(rich ? record.html : record.text),
     byMailbox: parseByMailbox(record.byMailbox, read),
   };
