@@ -265,3 +265,30 @@ export function formatHtml(html: string): string {
   flush();
   return out.join("\n");
 }
+
+/**
+ * The message being answered. It is shown under the reply to read, not edited, and only
+ * joined to what was written when the reply is sent.
+ */
+export type Quote = { header: string; text: string };
+
+export function quoteText(quote: Quote): string {
+  const lines = quote.text.replace(/\r\n?/g, "\n").trimEnd().split("\n");
+  return `${quote.header}\n${lines.map((line) => (line ? `> ${line}` : ">")).join("\n")}`;
+}
+
+export function quoteHtml(quote: Quote): string {
+  return `<p>${escapeHtml(quote.header)}</p>\n<blockquote>${textToHtml(quote.text.trimEnd())}</blockquote>`;
+}
+
+/** A reply as it goes out: what was written, then the message it answers. */
+export function withQuote(body: { text: string; html?: string }, quote: Quote | undefined) {
+  if (!quote) return body;
+  const text = `${body.text.trimEnd()}\n\n${quoteText(quote)}`;
+  if (body.html == null) return { text };
+  const tail = quoteHtml(quote);
+  const html = /<\/body>/i.test(body.html)
+    ? body.html.replace(/<\/body>/i, `${tail}\n</body>`)
+    : `${body.html}\n${tail}`;
+  return { text, html };
+}

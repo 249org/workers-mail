@@ -23,19 +23,30 @@ import {
   htmlToText,
   isFullDocument,
   textToHtml,
+  withQuote,
   type BodyFormat,
   type FormatMemo,
+  type Quote,
 } from "@/lib/mail/compose-html";
 import { placeSignature, toEmailHtml } from "@/lib/mail/email-html";
-import { base64Bytes, extractInlineImages, type InlineImage } from "@/lib/mail/inline-images";
+import {
+  base64Bytes,
+  extractInlineImages,
+  type InlineImage,
+} from "@/lib/mail/inline-images";
 import { EditorIcon } from "./editor-icons";
 import { PreviewFrame } from "./preview-frame";
 
 // The editor is most of what compose weighs, so it loads the first time it is asked for.
-const RichEditor = dynamic(() => import("./rich-editor").then((module) => module.RichEditor), {
-  ssr: false,
-  loading: () => <div className="rich-editor rich-loading" aria-busy="true" />,
-});
+const RichEditor = dynamic(
+  () => import("./rich-editor").then((module) => module.RichEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rich-editor rich-loading" aria-busy="true" />
+    ),
+  },
+);
 
 export type ComposeDraft = {
   draftId?: string;
@@ -50,6 +61,8 @@ export type ComposeDraft = {
   inReplyTo?: string;
   references?: string[];
   threadId?: string;
+  /** The message a reply answers, shown under it to read and added when it is sent. */
+  quote?: Quote;
 };
 
 type Props = {
@@ -77,7 +90,11 @@ const PHONE_PREVIEW_PX = 375;
 const FORMAT_KEY = "workers-mail.compose.format";
 const EXPANDED_KEY = "workers-mail.compose.expanded";
 
-const FORMAT_LABEL: Record<BodyFormat, string> = { text: "Plain text", rich: "Rich text", html: "HTML" };
+const FORMAT_LABEL: Record<BodyFormat, string> = {
+  text: "Plain text",
+  rich: "Rich text",
+  html: "HTML",
+};
 
 function readPreference(key: string): string | null {
   try {
@@ -109,7 +126,9 @@ export function ComposeDialog({
   const format: BodyFormat = form.format ?? "text";
   const html = form.html ?? "";
   const [view, setView] = useState<"write" | "preview">("write");
-  const [previewWidth, setPreviewWidth] = useState<"desktop" | "phone">("desktop");
+  const [previewWidth, setPreviewWidth] = useState<"desktop" | "phone">(
+    "desktop",
+  );
   const [expanded, setExpanded] = useState(false);
   const formatMemo = useRef<FormatMemo>(null);
   const setUp = useRef<ComposeDraft | null>(null);
@@ -128,6 +147,9 @@ export function ComposeDialog({
   const [contacts, setContacts] = useState<SuggestContact[]>([]);
   const draftId = useRef(draft.draftId);
   const title = draft.draftId ? "Draft" : MODE_LABEL[draft.mode ?? "compose"];
+  // Answering someone, the To line is already filled: the cursor goes where the words go.
+  const writeFirst = Boolean(draft.quote && draft.to.trim());
+  const placeholder = draft.quote ? "Write your reply…" : "Write your message…";
   const signaturePrefs = useSignatureStore((state) => state.prefs);
   const signatureReady = useSignatureStore((state) => state.ready);
   const hydrateSignature = useSignatureStore((state) => state.hydrate);
@@ -140,7 +162,9 @@ export function ComposeDialog({
     void fetch("/api/account")
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
-        const updatedAt = (payload as { avatarUpdatedAt?: number | null } | null)?.avatarUpdatedAt;
+        const updatedAt = (
+          payload as { avatarUpdatedAt?: number | null } | null
+        )?.avatarUpdatedAt;
         if (updatedAt) setAvatarAt(updatedAt);
       })
       .catch(() => undefined);
@@ -151,7 +175,10 @@ export function ComposeDialog({
     void fetch("/api/contacts")
       .then((response) => (response.ok ? response.json() : { contacts: [] }))
       .then((payload) => {
-        if (live) setContacts((payload as { contacts?: SuggestContact[] }).contacts ?? []);
+        if (live)
+          setContacts(
+            (payload as { contacts?: SuggestContact[] }).contacts ?? [],
+          );
       })
       .catch(() => undefined);
     return () => {
@@ -166,11 +193,21 @@ export function ComposeDialog({
     return signaturePrefs.byMailbox[choice] ?? "";
   }
 
-  function withSignature(current: ComposeDraft, signature: string): ComposeDraft {
+  function withSignature(
+    current: ComposeDraft,
+    signature: string,
+  ): ComposeDraft {
     const previous = placedSignature.current;
     placedSignature.current = signature;
     if ((current.format ?? "text") === "text") {
-      return { ...current, text: applySignature(current.text, htmlToText(signature), htmlToText(previous)) };
+      return {
+        ...current,
+        text: applySignature(
+          current.text,
+          htmlToText(signature),
+          htmlToText(previous),
+        ),
+      };
     }
     const body = current.html ?? "";
     // A whole document pasted in as code is left exactly as it was written.
@@ -198,11 +235,19 @@ export function ComposeDialog({
     }
 
     placedSignature.current = "";
-    const format: BodyFormat = draft.format ?? (readPreference(FORMAT_KEY) === "text" ? "text" : "rich");
-    const start = { ...draft, format, html: format === "text" ? draft.html : (draft.html ?? textToHtml(draft.text)) };
+    const format: BodyFormat =
+      draft.format ?? (readPreference(FORMAT_KEY) === "text" ? "text" : "rich");
+    const start = {
+      ...draft,
+      format,
+      html:
+        format === "text" ? draft.html : (draft.html ?? textToHtml(draft.text)),
+    };
     const include = shouldIncludeSignature(signaturePrefs, draft.mode);
     if (!include) setSignatureChoice("none");
-    setForm(withSignature(start, include ? signatureFor("auto", mailbox.id) : ""));
+    setForm(
+      withSignature(start, include ? signatureFor("auto", mailbox.id) : ""),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, signatureReady]);
 
@@ -253,7 +298,15 @@ export function ComposeDialog({
     const timer = setTimeout(() => void saveDraft(), AUTOSAVE_MS);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.to, form.cc, form.bcc, form.subject, form.text, form.html, form.format]);
+  }, [
+    form.to,
+    form.cc,
+    form.bcc,
+    form.subject,
+    form.text,
+    form.html,
+    form.format,
+  ]);
 
   function chooseFormat(next: BodyFormat) {
     if (next === format) return;
@@ -265,8 +318,10 @@ export function ComposeDialog({
     // The editor and the code are the same HTML. The code is shown with the inline
     // styles a mail client needs written in, because that is what will be sent.
     if (format !== "text" && next !== "text") {
-      const nextHtml = next === "html" && html ? formatHtml(toEmailHtml(html)) : html;
-      if (formatMemo.current?.html === html) formatMemo.current = { ...formatMemo.current, html: nextHtml };
+      const nextHtml =
+        next === "html" && html ? formatHtml(toEmailHtml(html)) : html;
+      if (formatMemo.current?.html === html)
+        formatMemo.current = { ...formatMemo.current, html: nextHtml };
       setForm((current) => ({ ...current, html: nextHtml, format: next }));
       return;
     }
@@ -281,7 +336,11 @@ export function ComposeDialog({
       const kept = memo && memo.text === form.text ? memo.html : null;
       const signature = placedSignature.current;
       const nextHtml =
-        kept ?? placeSignature(textToHtml(applySignature(form.text, "", htmlToText(signature))), signature);
+        kept ??
+        placeSignature(
+          textToHtml(applySignature(form.text, "", htmlToText(signature))),
+          signature,
+        );
       formatMemo.current = { text: form.text, html: nextHtml };
       setForm((current) => ({ ...current, html: nextHtml, format: next }));
       return;
@@ -289,7 +348,12 @@ export function ComposeDialog({
     const kept = memo && memo.html === html ? memo.text : null;
     const signatureText = htmlToText(placedSignature.current);
     // Set down again, so the sign-off keeps a blank line above it to write on.
-    const text = kept ?? applySignature(applySignature(htmlToText(html), "", signatureText), signatureText);
+    const text =
+      kept ??
+      applySignature(
+        applySignature(htmlToText(html), "", signatureText),
+        signatureText,
+      );
     formatMemo.current = { text, html };
     setForm((current) => ({ ...current, text, format: next }));
   }
@@ -298,18 +362,34 @@ export function ComposeDialog({
    * What goes out. The plain-text copy is read off the same HTML, so the two never say
    * different things, and pictures in the document travel as attachments it points at.
    */
-  function outgoingBody(): { text: string; html?: string; images: InlineImage[] } {
-    if (format === "text") return { text: form.text, images: [] };
-    const source = format === "rich" ? toEmailHtml(html) : html;
+  function outgoingBody(): {
+    text: string;
+    html?: string;
+    images: InlineImage[];
+  } {
+    if (format === "text")
+      return { ...withQuote({ text: form.text }, form.quote), images: [] };
+    const written = withQuote({ text: "", html }, form.quote).html ?? html;
+    const source = format === "rich" ? toEmailHtml(written) : written;
     const { html: withImages, images } = extractInlineImages(source);
-    return { text: htmlToText(source), html: asHtmlDocument(withImages), images };
+    return {
+      text: htmlToText(source),
+      html: asHtmlDocument(withImages),
+      images,
+    };
   }
 
   function hasContent(): boolean {
     const words = format === "text" ? form.text : htmlToText(html);
     const signature = htmlToText(placedSignature.current).trim();
     const written = (signature ? words.replace(signature, "") : words).trim();
-    return Boolean(form.to.trim() || form.cc.trim() || form.bcc.trim() || form.subject.trim() || written);
+    return Boolean(
+      form.to.trim() ||
+      form.cc.trim() ||
+      form.bcc.trim() ||
+      form.subject.trim() ||
+      written,
+    );
   }
 
   /** Keeps the message as a draft. Resolves true once it is saved, or already was. */
@@ -328,6 +408,7 @@ export function ComposeDialog({
       inReplyTo: form.inReplyTo,
       references: form.references,
       threadId: form.threadId,
+      quote: form.quote,
     });
     if (content === lastSaved.current) return true;
     const response = await fetch("/api/drafts", {
@@ -360,9 +441,12 @@ export function ComposeDialog({
     const id = draftId.current;
     onClose();
     if (!id) return;
-    await fetch(`/api/drafts?id=${encodeURIComponent(id)}&mailbox=${encodeURIComponent(mailbox.id)}`, {
-      method: "DELETE",
-    }).catch(() => undefined);
+    await fetch(
+      `/api/drafts?id=${encodeURIComponent(id)}&mailbox=${encodeURIComponent(mailbox.id)}`,
+      {
+        method: "DELETE",
+      },
+    ).catch(() => undefined);
     onDraftChange?.("discarded");
   }
 
@@ -375,7 +459,9 @@ export function ComposeDialog({
       files.reduce((sum, file) => sum + file.size, 0) +
       images.reduce((sum, image) => sum + base64Bytes(image.contentBase64), 0);
     if (total > MAX_TOTAL_BYTES) {
-      setStatus(`Attachments and pictures total ${formatBytes(total)}; the limit is 15 MB.`);
+      setStatus(
+        `Attachments and pictures total ${formatBytes(total)}; the limit is 15 MB.`,
+      );
       setSending(false);
       return;
     }
@@ -415,7 +501,9 @@ export function ComposeDialog({
     });
 
     if (!response.ok) {
-      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
       setStatus(payload.error ?? "The message could not be sent.");
       setSending(false);
       return;
@@ -431,9 +519,9 @@ export function ComposeDialog({
     [format, view, html],
   );
 
-  const taken = parseAddressList([form.to, form.cc, form.bcc].filter(Boolean).join(", ")).map(
-    (addr) => addr.address,
-  );
+  const taken = parseAddressList(
+    [form.to, form.cc, form.bcc].filter(Boolean).join(", "),
+  ).map((addr) => addr.address);
 
   return (
     <div
@@ -475,171 +563,228 @@ export function ComposeDialog({
         </header>
 
         <div className="compose-body scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <form className="compose-form" autoComplete="off" onSubmit={(event) => event.preventDefault()}>
-          <Row label="From">
-            <div className="flex items-center gap-2">
-              <PersonAvatar
-                name={mailbox.displayName || mailbox.address}
-                src={avatarSrc(avatarAt)}
+          <form
+            className="compose-form"
+            autoComplete="off"
+            onSubmit={(event) => event.preventDefault()}
+          >
+            <Row label="From">
+              <div className="flex items-center gap-2">
+                <PersonAvatar
+                  name={mailbox.displayName || mailbox.address}
+                  src={avatarSrc(avatarAt)}
+                />
+                <select
+                  className="field min-w-0 flex-1 !py-1.5"
+                  value={mailbox.id}
+                  onChange={(event) => onMailboxChange(event.target.value)}
+                >
+                  {mailboxes.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.displayName
+                        ? `${entry.displayName} <${entry.address}>`
+                        : entry.address}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </Row>
+
+            <Row label="To">
+              <div className="flex gap-2">
+                <AddressField
+                  value={form.to}
+                  contacts={contacts}
+                  taken={taken}
+                  autoFocus={!writeFirst}
+                  placeholder="name@example.com, another@example.com"
+                  aria-label="To"
+                  onChange={(to) => setForm({ ...form, to })}
+                />
+                {!showCc && (
+                  <button
+                    type="button"
+                    className="shrink-0 text-xs text-[var(--accent)]"
+                    onClick={() => setShowCc(true)}
+                  >
+                    Cc/Bcc
+                  </button>
+                )}
+              </div>
+            </Row>
+
+            {showCc && (
+              <>
+                <Row label="Cc">
+                  <AddressField
+                    value={form.cc}
+                    contacts={contacts}
+                    taken={taken}
+                    aria-label="Cc"
+                    onChange={(cc) => setForm({ ...form, cc })}
+                  />
+                </Row>
+                <Row label="Bcc">
+                  <AddressField
+                    value={form.bcc}
+                    contacts={contacts}
+                    taken={taken}
+                    aria-label="Bcc"
+                    onChange={(bcc) => setForm({ ...form, bcc })}
+                  />
+                </Row>
+              </>
+            )}
+
+            <Row label="Subject">
+              <input
+                className="field !py-1.5"
+                value={form.subject}
+                onChange={(event) =>
+                  setForm({ ...form, subject: event.target.value })
+                }
               />
-              <select
-                className="field min-w-0 flex-1 !py-1.5"
-                value={mailbox.id}
-                onChange={(event) => onMailboxChange(event.target.value)}
+            </Row>
+
+            <div className="compose-body-bar">
+              <div
+                className="scheme-toggle"
+                role="radiogroup"
+                aria-label="Message format"
               >
-                {mailboxes.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.displayName ? `${entry.displayName} <${entry.address}>` : entry.address}
-                  </option>
+                {(["rich", "text", "html"] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={format === option}
+                    className="scheme-toggle-btn"
+                    onClick={() => chooseFormat(option)}
+                  >
+                    {FORMAT_LABEL[option]}
+                  </button>
                 ))}
-              </select>
-            </div>
-          </Row>
-
-          <Row label="To">
-            <div className="flex gap-2">
-              <AddressField
-                value={form.to}
-                contacts={contacts}
-                taken={taken}
-                autoFocus
-                placeholder="name@example.com, another@example.com"
-                aria-label="To"
-                onChange={(to) => setForm({ ...form, to })}
-              />
-              {!showCc && (
-                <button
-                  type="button"
-                  className="shrink-0 text-xs text-[var(--accent)]"
-                  onClick={() => setShowCc(true)}
-                >
-                  Cc/Bcc
-                </button>
-              )}
-            </div>
-          </Row>
-
-          {showCc && (
-            <>
-              <Row label="Cc">
-                <AddressField
-                  value={form.cc}
-                  contacts={contacts}
-                  taken={taken}
-                  aria-label="Cc"
-                  onChange={(cc) => setForm({ ...form, cc })}
-                />
-              </Row>
-              <Row label="Bcc">
-                <AddressField
-                  value={form.bcc}
-                  contacts={contacts}
-                  taken={taken}
-                  aria-label="Bcc"
-                  onChange={(bcc) => setForm({ ...form, bcc })}
-                />
-              </Row>
-            </>
-          )}
-
-          <Row label="Subject">
-            <input
-              className="field !py-1.5"
-              value={form.subject}
-              onChange={(event) => setForm({ ...form, subject: event.target.value })}
-            />
-          </Row>
-
-          <div className="compose-body-bar">
-            <div className="scheme-toggle" role="radiogroup" aria-label="Message format">
-              {(["rich", "text", "html"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  role="radio"
-                  aria-checked={format === option}
-                  className="scheme-toggle-btn"
-                  onClick={() => chooseFormat(option)}
-                >
-                  {FORMAT_LABEL[option]}
-                </button>
-              ))}
-            </div>
-            {format !== "text" ? (
-              <div className="ml-auto flex items-center gap-2">
-                {view === "preview" ? (
-                  <div className="scheme-toggle" role="radiogroup" aria-label="Preview width">
-                    {(["desktop", "phone"] as const).map((option) => (
+              </div>
+              {format !== "text" ? (
+                <div className="ml-auto flex items-center gap-2">
+                  {view === "preview" ? (
+                    <div
+                      className="scheme-toggle"
+                      role="radiogroup"
+                      aria-label="Preview width"
+                    >
+                      {(["desktop", "phone"] as const).map((option) => (
+                        <button
+                          key={option}
+                          type="button"
+                          role="radio"
+                          aria-checked={previewWidth === option}
+                          className="scheme-toggle-btn"
+                          onClick={() => setPreviewWidth(option)}
+                        >
+                          {option === "desktop" ? "Desktop" : "Phone"}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div
+                    className="scheme-toggle"
+                    role="tablist"
+                    aria-label="Message body"
+                  >
+                    {(["write", "preview"] as const).map((option) => (
                       <button
                         key={option}
                         type="button"
-                        role="radio"
-                        aria-checked={previewWidth === option}
+                        role="tab"
+                        aria-selected={view === option}
                         className="scheme-toggle-btn"
-                        onClick={() => setPreviewWidth(option)}
+                        onClick={() => setView(option)}
                       >
-                        {option === "desktop" ? "Desktop" : "Phone"}
+                        {option === "preview"
+                          ? "Preview"
+                          : format === "html"
+                            ? "Code"
+                            : "Write"}
                       </button>
                     ))}
                   </div>
-                ) : null}
-                <div className="scheme-toggle" role="tablist" aria-label="Message body">
-                  {(["write", "preview"] as const).map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      role="tab"
-                      aria-selected={view === option}
-                      className="scheme-toggle-btn"
-                      onClick={() => setView(option)}
-                    >
-                      {option === "preview" ? "Preview" : format === "html" ? "Code" : "Write"}
-                    </button>
-                  ))}
                 </div>
-              </div>
+              ) : null}
+            </div>
+
+            {format === "html" && view === "preview" ? (
+              <p className="mt-2 text-[12px] text-muted-foreground">
+                Click into the preview to change the words. The layout stays
+                exactly as written.
+              </p>
             ) : null}
-          </div>
 
-          {format === "html" && view === "preview" ? (
-            <p className="mt-2 text-[12px] text-muted-foreground">
-              Click into the preview to change the words. The layout stays exactly as written.
-            </p>
-          ) : null}
+            {format === "text" ? (
+              <textarea
+                className="compose-grow field mt-2 min-h-64 resize-y font-[inherit] leading-relaxed"
+                value={form.text}
+                onChange={(event) =>
+                  setForm({ ...form, text: event.target.value })
+                }
+                autoFocus={writeFirst}
+                placeholder={placeholder}
+                aria-label="Message"
+              />
+            ) : view === "preview" ? (
+              <PreviewFrame
+                html={format === "rich" ? previewHtml : html}
+                editable={format === "html"}
+                width={previewWidth === "phone" ? PHONE_PREVIEW_PX : "100%"}
+                onEdit={(next) =>
+                  setForm((current) => ({ ...current, html: next }))
+                }
+                onSend={() => void send()}
+              />
+            ) : format === "rich" ? (
+              <RichEditor
+                html={html}
+                expanded={expanded}
+                autoFocus={writeFirst}
+                placeholder={placeholder}
+                onChange={(next) =>
+                  setForm((current) => ({ ...current, html: next }))
+                }
+                onError={setStatus}
+              />
+            ) : (
+              <textarea
+                className="compose-grow field mt-2 min-h-64 resize-y font-mono text-[12.5px] leading-relaxed"
+                value={html}
+                onChange={(event) =>
+                  setForm({ ...form, html: event.target.value })
+                }
+                placeholder="<p>Hello,</p>"
+                aria-label="HTML source"
+                spellCheck={false}
+              />
+            )}
 
-          {format === "text" ? (
-            <textarea
-              className="compose-grow field mt-2 min-h-64 resize-y font-[inherit] leading-relaxed"
-              value={form.text}
-              onChange={(event) => setForm({ ...form, text: event.target.value })}
-              placeholder="Write your message…"
-              aria-label="Message"
-            />
-          ) : view === "preview" ? (
-            <PreviewFrame
-              html={format === "rich" ? previewHtml : html}
-              editable={format === "html"}
-              width={previewWidth === "phone" ? PHONE_PREVIEW_PX : "100%"}
-              onEdit={(next) => setForm((current) => ({ ...current, html: next }))}
-              onSend={() => void send()}
-            />
-          ) : format === "rich" ? (
-            <RichEditor
-              html={html}
-              expanded={expanded}
-              onChange={(next) => setForm((current) => ({ ...current, html: next }))}
-              onError={setStatus}
-            />
-          ) : (
-            <textarea
-              className="compose-grow field mt-2 min-h-64 resize-y font-mono text-[12.5px] leading-relaxed"
-              value={html}
-              onChange={(event) => setForm({ ...form, html: event.target.value })}
-              placeholder="<p>Hello,</p>"
-              aria-label="HTML source"
-              spellCheck={false}
-            />
-          )}
+            {form.quote ? (
+              <section
+                className="compose-quote"
+                aria-label="Message you are replying to"
+              >
+                <div className="compose-quote-bar">
+                  <span>{form.quote.header}</span>
+                  <button
+                    type="button"
+                    className="compose-quote-drop"
+                    onClick={() =>
+                      setForm((current) => ({ ...current, quote: undefined }))
+                    }
+                  >
+                    Don’t include
+                  </button>
+                </div>
+                <div className="compose-quote-text">{form.quote.text}</div>
+              </section>
+            ) : null}
           </form>
 
           {files.length > 0 && (
@@ -650,7 +795,11 @@ export function ComposeDialog({
                   <button
                     type="button"
                     className="ml-1 text-[var(--danger)]"
-                    onClick={() => setFiles(files.filter((_, position) => position !== index))}
+                    onClick={() =>
+                      setFiles(
+                        files.filter((_, position) => position !== index),
+                      )
+                    }
                     aria-label={`Remove ${file.name}`}
                   >
                     ×
@@ -662,9 +811,21 @@ export function ComposeDialog({
         </div>
 
         <footer className="frost-bar flex flex-wrap items-center gap-3 px-4 py-3">
-          <button type="button" className="btn btn-primary" onClick={send} disabled={sending}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={send}
+            disabled={sending}
+          >
             {sending ? "Sending" : "Send"}
-            <span className="kbd max-md:hidden" style={{ background: "transparent", color: "inherit", opacity: 0.75 }}>
+            <span
+              className="kbd max-md:hidden"
+              style={{
+                background: "transparent",
+                color: "inherit",
+                opacity: 0.75,
+              }}
+            >
               ⌘↵
             </span>
           </button>
@@ -680,7 +841,11 @@ export function ComposeDialog({
               }}
             />
           </label>
-          <button type="button" className="btn btn-ghost text-xs" onClick={() => void saveDraft()}>
+          <button
+            type="button"
+            className="btn btn-ghost text-xs"
+            onClick={() => void saveDraft()}
+          >
             Save draft
           </button>
           <select
@@ -690,10 +855,14 @@ export function ComposeDialog({
             aria-label="Signature"
           >
             <option value="auto">Signature for {mailbox.address}</option>
-            {signaturePrefs.html ? <option value="default">Default signature</option> : null}
+            {signaturePrefs.html ? (
+              <option value="default">Default signature</option>
+            ) : null}
             {mailboxes
               .filter(
-                (entry) => entry.id !== mailbox.id && mailboxSignatureMode(signaturePrefs, entry.id) === "custom",
+                (entry) =>
+                  entry.id !== mailbox.id &&
+                  mailboxSignatureMode(signaturePrefs, entry.id) === "custom",
               )
               .map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -703,8 +872,14 @@ export function ComposeDialog({
             <option value="none">No signature</option>
             <option value="manage">Manage signatures…</option>
           </select>
-          {status && <span className="text-xs text-[var(--ink-muted)]">{status}</span>}
-          <button type="button" className="btn btn-ghost ml-auto text-xs text-[var(--danger)]" onClick={() => void discard()}>
+          {status && (
+            <span className="text-xs text-[var(--ink-muted)]">{status}</span>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost ml-auto text-xs text-[var(--danger)]"
+            onClick={() => void discard()}
+          >
             Discard
           </button>
         </footer>
@@ -713,10 +888,18 @@ export function ComposeDialog({
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="mb-2 flex items-center gap-3 max-md:flex-col max-md:items-stretch max-md:gap-1">
-      <span className="w-14 shrink-0 text-xs text-[var(--ink-muted)] max-md:w-auto">{label}</span>
+      <span className="w-14 shrink-0 text-xs text-[var(--ink-muted)] max-md:w-auto">
+        {label}
+      </span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
@@ -729,7 +912,8 @@ function toBase64(file: File): Promise<string> {
       const result = String(reader.result);
       resolve(result.slice(result.indexOf(",") + 1));
     };
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Could not read the file"));
     reader.readAsDataURL(file);
   });
 }

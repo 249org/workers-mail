@@ -61,6 +61,8 @@ type Props = {
   onError: (message: string) => void;
   placeholder?: string;
   label?: string;
+  /** Puts the cursor at the top of the message once the editor is ready. */
+  autoFocus?: boolean;
 };
 
 /*
@@ -101,6 +103,7 @@ export function RichEditor({
   onError,
   placeholder = "Write your message…",
   label = "Message",
+  autoFocus = false,
 }: Props) {
   const emitted = useRef(html);
   const reportError = useRef(onError);
@@ -138,9 +141,10 @@ export function RichEditor({
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       ImageNode.configure({ allowBase64: true }),
       SignatureBlock,
-      Placeholder.configure({ placeholder }),
+      Placeholder.configure({ placeholder, showOnlyCurrent: false }),
     ],
     content: html,
+    autofocus: autoFocus ? "start" : false,
     editorProps: {
       attributes: {
         class: "rich-content",

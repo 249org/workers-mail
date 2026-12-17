@@ -279,9 +279,13 @@ export function MailWorkspace({
       if (!loaded) return;
 
       const { detail } = loaded;
-      const quoted = `\n\nOn ${new Date(detail.sentAt * 1000).toLocaleString()}, ${
-        detail.from.name ?? detail.from.address
-      } wrote:\n> ${detail.snippet}`;
+      const sender = detail.from.name ?? detail.from.address;
+      const sentAt = new Date(detail.sentAt * 1000).toLocaleString();
+      const quote = {
+        header:
+          mode === "forward" ? `Forwarded message from ${sender}, ${sentAt}:` : `On ${sentAt}, ${sender} wrote:`,
+        text: loaded.body?.text.trim() || detail.snippet,
+      };
 
       const recipients =
         mode === "forward"
@@ -303,7 +307,8 @@ export function MailWorkspace({
           mode === "forward"
             ? `Fwd: ${normalizeSubject(detail.subject)}`
             : `Re: ${normalizeSubject(detail.subject)}`,
-        text: quoted,
+        text: "",
+        quote,
         inReplyTo: detail.messageId ?? undefined,
         references: detail.messageId ? [detail.messageId] : undefined,
         threadId: detail.threadId,

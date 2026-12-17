@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as compose from "@/lib/mail/compose-html";
 import {
   asHtmlDocument,
   htmlToText,
@@ -146,5 +147,26 @@ describe("switching between plain text and HTML", () => {
 
     const retyped = switchFormat({ text: "Hello again", html: edited }, "html", toText.memo);
     expect(retyped.html).toBe("<p>Hello again</p>");
+  });
+});
+
+describe("replies", () => {
+  const quote = { header: "On 1/2/2026, Sam wrote:", text: "Hi all,\n\nSee <b>this</b>.\n" };
+
+  it("adds the original under the reply when it goes out", () => {
+    const { withQuote } = compose;
+    expect(withQuote({ text: "Thanks!\n\n" }, quote).text).toBe(
+      "Thanks!\n\nOn 1/2/2026, Sam wrote:\n> Hi all,\n>\n> See <b>this</b>.",
+    );
+    const html = withQuote({ text: "Thanks!", html: "<p>Thanks!</p>" }, quote).html ?? "";
+    expect(html).toContain("<p>Thanks!</p>\n<p>On 1/2/2026, Sam wrote:</p>\n<blockquote>");
+    expect(html).toContain("See &lt;b&gt;this&lt;/b&gt;.");
+  });
+
+  it("puts it inside a whole document and leaves a message without one alone", () => {
+    const { withQuote } = compose;
+    const html = withQuote({ text: "", html: "<html><body><p>Hi</p></body></html>" }, quote).html ?? "";
+    expect(html).toMatch(/<blockquote>[\s\S]*<\/blockquote>\n<\/body><\/html>$/);
+    expect(withQuote({ text: "Hi" }, undefined)).toEqual({ text: "Hi" });
   });
 });
