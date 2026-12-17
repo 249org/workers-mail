@@ -3823,3 +3823,56 @@ html[data-scheme="dark"] .message-body[data-kind="plain"] {
 .compose-sheet[data-expanded] .compose-quote-text {
   max-height: 22rem;
 }
+
+/*
+ * The message list: unread mail stands forward in full ink with a bar and a dot, and
+ * mail already read steps back to grey, so a glance down the list finds what is new.
+ */
+.message-row {
+  position: relative;
+}
+
+.message-row .message-from,
+.message-row .message-subject {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.message-row .message-snippet {
+  color: var(--ink-faint);
+}
+
+.message-row[data-unread] {
+  background: color-mix(in oklab, var(--accent) 6%, transparent);
+}
+
+.message-row[data-unread]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
+}
+
+.message-row[data-unread] .message-from,
+.message-row[data-unread] .message-subject {
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.message-row[data-unread] .message-snippet {
+  color: var(--ink-muted);
+}
+
+.message-row .message-subject[data-empty] {
+  color: var(--ink-faint);
+}
+
+.message-unread-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  align-self: center;
+  border-radius: 999px;
+  background: var(--accent);
+}

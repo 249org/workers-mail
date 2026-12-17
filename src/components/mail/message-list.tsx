@@ -314,10 +314,9 @@ function Row({
         onClick={onSelect}
         onMouseEnter={onHover}
         {...bind(menuItems)}
-        className="flex cursor-pointer gap-2.5 border-b border-border px-3 py-2.5 md:py-2"
-        style={{
-          background: active ? "var(--accent-subtle)" : "transparent",
-        }}
+        className="message-row flex cursor-pointer gap-2.5 border-b border-border px-3 py-2.5 md:py-2"
+        data-unread={message.seen ? undefined : ""}
+        style={active ? { background: "var(--accent-subtle)" } : undefined}
       >
         <input
           type="checkbox"
@@ -331,17 +330,8 @@ function Row({
 
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            {!message.seen && (
-              <span
-                aria-label="Unread"
-                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ background: "var(--accent)" }}
-              />
-            )}
-            <span
-              className="truncate text-[13px]"
-              style={{ fontWeight: message.seen ? 400 : 600 }}
-            >
+            {!message.seen && <span aria-label="Unread" className="message-unread-dot" />}
+            <span className="message-from truncate text-[13px]">
               {message.draft ? "Draft" : displayName(message.from)}
             </span>
             <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--ink-faint)]">
@@ -349,13 +339,7 @@ function Row({
             </span>
           </div>
 
-          <p
-            className="truncate text-[13px]"
-            style={{
-              fontWeight: message.seen ? 400 : 600,
-              color: message.subject ? "var(--ink)" : "var(--ink-faint)",
-            }}
-          >
+          <p className="message-subject truncate text-[13px]" data-empty={message.subject ? undefined : ""}>
             {message.subject || "(no subject)"}
             {message.threadCount > 1 && (
               <span className="ml-1.5 text-[11px] font-normal text-[var(--ink-faint)]">
@@ -364,7 +348,7 @@ function Row({
             )}
           </p>
 
-          <p className="truncate text-[12px] text-[var(--ink-muted)]">
+          <p className="message-snippet truncate text-[12px]">
             {message.snippet || "No preview"}
           </p>
 
