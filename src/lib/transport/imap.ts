@@ -4,7 +4,13 @@ import type { Database } from "@/lib/db";
 import { folders, mailboxes, messages } from "@/lib/db/schema";
 import { parseMime } from "@/lib/mail/mime";
 import { storeMessage } from "@/lib/mail/store";
-import { upsertRemoteFolder, folderByRole, listFolders, type Folder, type Mailbox } from "@/lib/mail/mailboxes";
+import {
+  upsertRemoteFolder,
+  folderByRole,
+  listFolders,
+  type Folder,
+  type Mailbox,
+} from "@/lib/mail/mailboxes";
 import { imapAuth, type MailAuth } from "./credentials";
 import { openImap } from "./oauth-connect";
 import { imapUidSet } from "./imap-uid-set";
@@ -51,7 +57,9 @@ export async function testImapConnection(
   credentials: MailAuth | Omit<MailAuth, "mechanism">,
 ): Promise<string[]> {
   const session = await openImap(
-    "mechanism" in credentials ? credentials : { ...credentials, mechanism: "password" },
+    "mechanism" in credentials
+      ? credentials
+      : { ...credentials, mechanism: "password" },
   );
   try {
     return await session.listMailboxes();
@@ -99,7 +107,13 @@ export async function syncMailbox(
       );
       if (!folder) return summary;
       try {
-        const result = await syncFolder(deps, session, mailbox, folder, options.backfill ?? true);
+        const result = await syncFolder(
+          deps,
+          session,
+          mailbox,
+          folder,
+          options.backfill ?? true,
+        );
         summary.stored = result.stored;
         summary.scanned = result.scanned;
         summary.folders = 1;
@@ -127,7 +141,13 @@ export async function syncMailbox(
         break;
       }
       try {
-        const result = await syncFolder(deps, session, mailbox, folder, options.backfill ?? false);
+        const result = await syncFolder(
+          deps,
+          session,
+          mailbox,
+          folder,
+          options.backfill ?? false,
+        );
         summary.stored += result.stored;
         summary.scanned += result.scanned;
         summary.folders += 1;
@@ -142,7 +162,8 @@ export async function syncMailbox(
       }
     }
 
-    summary.backfillComplete = allCaughtUp && selected.length === tracked.length;
+    summary.backfillComplete =
+      allCaughtUp && selected.length === tracked.length;
     return summary;
   } finally {
     await session.close();
@@ -156,14 +177,18 @@ async function syncFolder(
   folder: Folder,
   backfill: boolean,
 ): Promise<{ stored: number; scanned: number; caughtUp: boolean }> {
-  const path = folder.remotePath ?? (folder.role === "inbox" ? "INBOX" : folder.name);
+  const path =
+    folder.remotePath ?? (folder.role === "inbox" ? "INBOX" : folder.name);
   const status = await session.select(path);
 
   // A changed UIDVALIDITY invalidates every stored UID for the folder; restart both cursors.
   let lastUid = folder.lastUid ?? 0;
   let oldestUid = folder.oldestUid ?? 0;
   let uidValidityReset = false;
-  if (folder.uidValidity !== null && folder.uidValidity !== status.uidValidity) {
+  if (
+    folder.uidValidity !== null &&
+    folder.uidValidity !== status.uidValidity
+  ) {
     lastUid = 0;
     oldestUid = 0;
     uidValidityReset = true;
@@ -180,24 +205,45 @@ async function syncFolder(
 
   if (status.exists === 0) return { stored: 0, scanned: 0, caughtUp: true };
 
-  const uids = await discoverUids(session, {
-    lastUid,
-    oldestUid,
-    backfill,
-    // Only a first pass, with no cursor yet, needs the recent-mail shortcut.
-    preferRecent: !backfill,
-  });
-  const knownUids = uidValidityReset ? new Set<number>() : await remoteUidsFor(deps.db, folder.id);
-  const missing = uids.filter((uid) => !knownUids.has(uid)).sort((a, b) => a - b);
-  if (missing.length === 0) {
-    const caughtUp = backfill || knownUids.size >= status.exists;
-    return { stored: 0, scanned: 0, caughtUp };
+  const knownUids = uidValidityReset
+    ? new Set<number>()
+    : await remoteUidsFor(deps.db, folder.id);
+  let missing: number[];
+  if (backfill && oldestUid > 0) {
+    const below = await missingBelow(session, oldestUid, knownUids);
+    if (below.cursor !== oldestUid) {
+      await deps.db
+        .update(folders)
+        .set({ oldestUid: below.cursor })
+        .where(eq(folders.id, folder.id));
+      oldestUid = below.cursor;
+    }
+    missing = below.missing;
+    if (missing.length === 0)
+      return { stored: 0, scanned: 0, caughtUp: below.cursor <= 1 };
+  } else {
+    const uids = await discoverUids(session, {
+      lastUid,
+      oldestUid,
+      backfill,
+      // Only a first pass, with no cursor yet, needs the recent-mail shortcut.
+      preferRecent: !backfill,
+    });
+    missing = uids.filter((uid) => !knownUids.has(uid)).sort((a, b) => a - b);
+    if (missing.length === 0) {
+      const caughtUp = backfill || knownUids.size >= status.exists;
+      return { stored: 0, scanned: 0, caughtUp };
+    }
   }
 
-  // Newest missing first so the open inbox is current. Backfill walks the rest later.
+  /*
+   * Newest missing first, live or backfilling, so mail fills in from today backwards.
+   * Backfill used to take the oldest of each span and move its cursor there, which
+   * stepped over everything between: a month of mail went missing that way.
+   */
   const batchSize = backfill ? BACKFILL_BATCH : INCREMENTAL_BATCH;
-  const selected = backfill ? missing.slice(0, batchSize) : missing.slice(-batchSize);
-  const chunks = bodyChunks(selected, BODY_CHUNK, !backfill);
+  const selected = missing.slice(-batchSize);
+  const chunks = bodyChunks(selected, BODY_CHUNK, true);
   const deadline = Date.now() + PASS_BUDGET_MS;
 
   let stored = 0;
@@ -209,7 +255,11 @@ async function syncFolder(
     if (Date.now() > deadline) break;
     let fetched: Awaited<ReturnType<ImapSession["fetch"]>>;
     try {
-      fetched = await session.fetch(chunk, { flags: true, body: true, size: true });
+      fetched = await session.fetch(chunk, {
+        flags: true,
+        body: true,
+        size: true,
+      });
     } catch (error) {
       if (stored > 0 && isImapTimeout(error)) break;
       throw error;
@@ -236,22 +286,55 @@ async function syncFolder(
     if (highest > lastUid) cursor.lastUid = highest;
     if (lowest !== oldestUid) cursor.oldestUid = lowest;
     if (Object.keys(cursor).length > 0) {
-      await deps.db.update(folders).set(cursor).where(eq(folders.id, folder.id));
+      await deps.db
+        .update(folders)
+        .set(cursor)
+        .where(eq(folders.id, folder.id));
       lastUid = highest;
       oldestUid = lowest;
     }
   }
 
+  if (backfill) return { stored, scanned, caughtUp: false };
   return {
     stored,
     scanned,
-    caughtUp: scanned === missing.length || (selected.length === missing.length && scanned === selected.length),
+    caughtUp:
+      scanned === missing.length ||
+      (selected.length === missing.length && scanned === selected.length),
   };
+}
+
+/** How many empty spans one backfill pass steps through before it gives the turn back. */
+const MAX_SPANS_PER_PASS = 25;
+
+/*
+ * The UIDs below the backfill cursor that are not held yet. A span with nothing missing,
+ * mail already held or deleted on the server, is stepped past rather than read as the
+ * end of the folder: a gap of a few hundred deleted messages used to stop backfill there.
+ */
+export async function missingBelow(
+  session: ImapSession,
+  oldestUid: number,
+  known: Set<number>,
+): Promise<{ missing: number[]; cursor: number }> {
+  let cursor = oldestUid;
+  for (let span = 0; span < MAX_SPANS_PER_PASS && cursor > 1; span += 1) {
+    const missing = (await uidsBefore(session, cursor, BACKFILL_SPAN))
+      .filter((uid) => !known.has(uid))
+      .sort((a, b) => a - b);
+    if (missing.length > 0) return { missing, cursor };
+    cursor = Math.max(1, cursor - BACKFILL_SPAN);
+  }
+  return { missing: [], cursor };
 }
 
 async function newestUid(session: ImapSession): Promise<number> {
   const fetched = await session.fetch(imapUidSet("*"), { flags: true });
-  const high = fetched.reduce((max, message) => (message.uid > max ? message.uid : max), 0);
+  const high = fetched.reduce(
+    (max, message) => (message.uid > max ? message.uid : max),
+    0,
+  );
   if (high === 0) throw new Error("IMAP FETCH * returned no UID");
   return high;
 }
@@ -264,29 +347,47 @@ async function uidsBefore(
 ): Promise<number[]> {
   const low = Math.max(1, oldestUid - span);
   if (low >= oldestUid) return [];
-  const range = await session.fetch(imapUidSet(`${low}:${oldestUid - 1}`), { flags: true });
+  const range = await session.fetch(imapUidSet(`${low}:${oldestUid - 1}`), {
+    flags: true,
+  });
   return range.map((message) => message.uid).filter((uid) => uid < oldestUid);
 }
 
-async function uidsAfter(session: ImapSession, lastUid: number): Promise<number[]> {
+async function uidsAfter(
+  session: ImapSession,
+  lastUid: number,
+): Promise<number[]> {
   const high = await newestUid(session);
   if (high <= lastUid) return [];
 
   // A huge FLAGS range is as bad as SEARCH ALL on a 7k-message inbox; use a short SINCE window.
   if (high - lastUid > 200) {
-    const recent = await session.search({ since: new Date(Date.now() - 2 * 86_400_000) });
+    const recent = await session.search({
+      since: new Date(Date.now() - 2 * 86_400_000),
+    });
     const unseen = await session.search({ unseen: true });
-    return [...new Set([...recent, ...unseen, high])].filter((uid) => uid > lastUid);
+    return [...new Set([...recent, ...unseen, high])].filter(
+      (uid) => uid > lastUid,
+    );
   }
 
-  const range = await session.fetch(imapUidSet(`${lastUid + 1}:${high}`), { flags: true });
-  const uids = range.map((message) => message.uid).filter((uid) => uid > lastUid);
+  const range = await session.fetch(imapUidSet(`${lastUid + 1}:${high}`), {
+    flags: true,
+  });
+  const uids = range
+    .map((message) => message.uid)
+    .filter((uid) => uid > lastUid);
   return uids.length > 0 ? uids : [high];
 }
 
 export async function discoverUids(
   session: ImapSession,
-  options: { lastUid: number; oldestUid: number; backfill: boolean; preferRecent: boolean },
+  options: {
+    lastUid: number;
+    oldestUid: number;
+    backfill: boolean;
+    preferRecent: boolean;
+  },
 ): Promise<number[]> {
   const found = new Set<number>();
 
@@ -312,7 +413,9 @@ export async function discoverUids(
     try {
       return await uidsAfter(session, options.lastUid);
     } catch {
-      add(await session.search({ since: new Date(Date.now() - 2 * 86_400_000) }));
+      add(
+        await session.search({ since: new Date(Date.now() - 2 * 86_400_000) }),
+      );
       add(await session.search({ unseen: true }));
       return [...found].filter((uid) => uid > options.lastUid);
     }
@@ -320,7 +423,11 @@ export async function discoverUids(
 
   if (options.preferRecent) {
     for (const days of [2, 14, 90]) {
-      add(await session.search({ since: new Date(Date.now() - days * 86_400_000) }));
+      add(
+        await session.search({
+          since: new Date(Date.now() - days * 86_400_000),
+        }),
+      );
       if (found.size > 0) break;
     }
     add(await session.search({ unseen: true }));
@@ -346,7 +453,10 @@ async function trackFolders(
   for (const entry of listing.entries) {
     // `\Noselect` marks a container the server refuses to open — Gmail's bare `[Gmail]`
     // is one. Tracking it added a folder to the rail that could only ever fail to load.
-    if (entry.attributes.includes("noselect") || entry.attributes.includes("nonexistent")) {
+    if (
+      entry.attributes.includes("noselect") ||
+      entry.attributes.includes("nonexistent")
+    ) {
       continue;
     }
     const special = roleForMailbox(entry, listing.delimiter);
@@ -381,7 +491,10 @@ async function listRemoteMailboxes(
     return await mutator.listMailboxListing();
   } catch (error) {
     // Losing the attributes costs accuracy on localised folder names, not the sync.
-    console.warn("special-use LIST failed", { mailboxId: mailbox.id, error: describe(error) });
+    console.warn("special-use LIST failed", {
+      mailboxId: mailbox.id,
+      error: describe(error),
+    });
     const paths = await session.listMailboxes();
     return {
       entries: paths.map((path) => ({ path, attributes: [] })),
@@ -413,14 +526,21 @@ export async function refreshFlags(
   folder: Folder,
 ): Promise<number> {
   const held = await deps.db
-    .select({ id: messages.id, uid: messages.remoteUid, seen: messages.seen, flagged: messages.flagged })
+    .select({
+      id: messages.id,
+      uid: messages.remoteUid,
+      seen: messages.seen,
+      flagged: messages.flagged,
+    })
     .from(messages)
     .where(and(eq(messages.folderId, folder.id), isNotNull(messages.remoteUid)))
     .orderBy(desc(messages.remoteUid))
     .limit(FLAG_REFRESH_LIMIT);
   if (held.length === 0) return 0;
 
-  const uids = held.map((row) => row.uid).filter((uid): uid is number => uid != null);
+  const uids = held
+    .map((row) => row.uid)
+    .filter((uid): uid is number => uid != null);
   const fetched = await session.fetch(uids, { flags: true });
 
   const changes = flagUpdates(held, fetched);
@@ -451,7 +571,11 @@ export function flagUpdates(
   held: HeldFlags[],
   fetched: Array<{ uid: number; flags: string[] }>,
 ): Array<{ id: string; seen: boolean; flagged: boolean }> {
-  const byUid = new Map(held.filter((row) => row.uid != null).map((row) => [row.uid as number, row]));
+  const byUid = new Map(
+    held
+      .filter((row) => row.uid != null)
+      .map((row) => [row.uid as number, row]),
+  );
   const changes: Array<{ id: string; seen: boolean; flagged: boolean }> = [];
 
   for (const message of fetched) {
@@ -465,7 +589,10 @@ export function flagUpdates(
   return changes;
 }
 
-async function remoteUidsFor(db: Database, folderId: string): Promise<Set<number>> {
+async function remoteUidsFor(
+  db: Database,
+  folderId: string,
+): Promise<Set<number>> {
   const rows = await db
     .select({ uid: messages.remoteUid })
     .from(messages)
@@ -486,7 +613,11 @@ function rank(folder: Folder): number {
 }
 
 /** Newest-first for live mail; oldest-first when backfilling. */
-function bodyChunks(uids: number[], size: number, newestFirst: boolean): number[][] {
+function bodyChunks(
+  uids: number[],
+  size: number,
+  newestFirst: boolean,
+): number[][] {
   const chunks: number[][] = [];
   if (newestFirst) {
     for (let end = uids.length; end > 0; end -= size) {
@@ -511,7 +642,9 @@ export async function markSyncState(
     .set({
       syncState: state,
       syncError: state === "error" ? (detail ?? "Sync failed") : null,
-      ...(state === "idle" ? { lastSyncedAt: Math.floor(Date.now() / 1000) } : {}),
+      ...(state === "idle"
+        ? { lastSyncedAt: Math.floor(Date.now() / 1000) }
+        : {}),
     })
     .where(eq(mailboxes.id, mailboxId));
 }
