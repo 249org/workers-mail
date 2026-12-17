@@ -209,8 +209,20 @@ async function syncFolder(
     ? new Set<number>()
     : await remoteUidsFor(deps.db, folder.id);
   let missing: number[];
-  if (backfill && oldestUid > 0) {
-    const below = await missingBelow(session, oldestUid, knownUids);
+  // New mail comes before old: a backfill that takes days must not hold up today's.
+  const fresh =
+    backfill && lastUid > 0
+      ? (await uidsAfter(session, lastUid)).filter((uid) => !knownUids.has(uid))
+      : [];
+  if (fresh.length > 0) {
+    missing = fresh.sort((a, b) => a - b);
+  } else if (backfill && oldestUid > 0) {
+    const below = await missingBelow(
+      session,
+      oldestUid,
+      knownUids,
+      Date.now() + SPAN_BUDGET_MS,
+    );
     if (below.cursor !== oldestUid) {
       await deps.db
         .update(folders)
@@ -306,7 +318,9 @@ async function syncFolder(
 }
 
 /** How many empty spans one backfill pass steps through before it gives the turn back. */
-const MAX_SPANS_PER_PASS = 25;
+const MAX_SPANS_PER_PASS = 6;
+/** How long one folder may spend looking for older mail before the pass moves on. */
+const SPAN_BUDGET_MS = 6_000;
 
 /*
  * The UIDs below the backfill cursor that are not held yet. A span with nothing missing,
@@ -317,9 +331,14 @@ export async function missingBelow(
   session: ImapSession,
   oldestUid: number,
   known: Set<number>,
+  deadline = Number.POSITIVE_INFINITY,
 ): Promise<{ missing: number[]; cursor: number }> {
   let cursor = oldestUid;
-  for (let span = 0; span < MAX_SPANS_PER_PASS && cursor > 1; span += 1) {
+  for (
+    let span = 0;
+    span < MAX_SPANS_PER_PASS && cursor > 1 && Date.now() < deadline;
+    span += 1
+  ) {
     const missing = (await uidsBefore(session, cursor, BACKFILL_SPAN))
       .filter((uid) => !known.has(uid))
       .sort((a, b) => a - b);

@@ -60,4 +60,15 @@ describe("walking back through older mail", () => {
     const result = await missingBelow(folderWith(all), 501, new Set(all));
     expect(result).toEqual({ missing: [], cursor: 1 });
   });
+
+  it("gives the turn back when its time is up, keeping its place", async () => {
+    const uids = range(1, 100);
+    const result = await missingBelow(
+      folderWith(uids),
+      5000,
+      new Set(uids),
+      Date.now() - 1,
+    );
+    expect(result).toEqual({ missing: [], cursor: 5000 });
+  });
 });
